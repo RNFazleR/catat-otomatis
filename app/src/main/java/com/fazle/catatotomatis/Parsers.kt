@@ -1,0 +1,231 @@
+package com.fazle.catatotomatis
+
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** Hasil parse satu notifikasi. occurredAt: waktu lokal ISO, mis. 2026-12-08T10:15:00+07:00. */
+data class Parsed(
+    val parser: String,
+    val amount: Long,
+    val type: String, // "in" | "out"
+    val merchant: String?,
+    val occurredAt: String,
+)
+
+/**
+ * Aturan regex. Named group: amount (wajib), merchant, date, time, type.
+ * type tetap ("in"/"out"), atau null = deteksi dari teks group `type`.
+ */
+data class Rule(val pattern: Regex, val type: String? = null, val merchant: String? = null)
+
+data class SourceParser(
+    val name: String,
+    val packages: Set<String>,
+    val detect: Regex?,
+    val rules: List<Rule>,
+)
+
+/**
+ * Parser notifikasi bank/e-wallet lokal, berbasis regex.
+ * Port dari backend (folder src/parsers). Format contoh ada di ParsersTest.
+ */
+object Parsers {
+    private val ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")
+    private val MONTHS = mapOf(
+        "jan" to 1, "feb" to 2, "mar" to 3, "apr" to 4, "mei" to 5, "may" to 5, "jun" to 6, "jul" to 7,
+        "agu" to 8, "agt" to 8, "aug" to 8, "sep" to 9, "okt" to 10, "oct" to 10, "nov" to 11, "des" to 12, "dec" to 12,
+    )
+    private val IN_KEYWORDS = Regex("(masuk|kredit|diterima|menerima|terima|top ?up|isi saldo|cashback|refund|pengembalian)", RegexOption.IGNORE_CASE)
+    private val RUPIAH = Regex("""^(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?$""")
+
+    private fun r(p: String) = Regex(p, RegexOption.IGNORE_CASE)
+
+    /** "Rp 1.250.000,00" -> 1250000. Null bila bukan nominal valid. */
+    fun parseRupiah(raw: String?): Long? {
+        if (raw == null) return null
+        var s = raw.replace(Regex("rp\\.?|idr", RegexOption.IGNORE_CASE), "").replace(Regex("\\s"), "").removeSuffix(",-")
+        s = s.trimEnd('.', ',')
+        val m = RUPIAH.matchEntire(s) ?: return null
+        val whole = m.groupValues[1].replace(".", "").toLongOrNull() ?: return null
+        val cents = m.groupValues[2].takeIf { it.isNotEmpty() }?.padEnd(2, '0')?.toInt() ?: 0
+        val value = whole + if (cents >= 50) 1 else 0
+        return value.takeIf { it > 0 }
+    }
+
+    fun toLocalIso(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        Instant.ofEpochMilli(epochMs).atZone(zone).withNano(0).format(ISO)
+
+    /** Tanggal yang didukung: 08/12/2026, 08-12-26, 08/12, 8 Des 2026. Fallback: waktu notifikasi diterima. */
+    fun parseLocalDate(dateStr: String?, timeStr: String?, receivedMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val received = Instant.ofEpochMilli(receivedMs).atZone(zone)
+        val fallback = received.withNano(0).format(ISO)
+        if (dateStr.isNullOrBlank()) return fallback
+        var d: Int
+        var mo: Int
+        var y: Int
+        val numeric = Regex("""^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$""").matchEntire(dateStr.trim())
+        if (numeric != null) {
+            d = numeric.groupValues[1].toInt()
+            mo = numeric.groupValues[2].toInt()
+            y = numeric.groupValues[3].toIntOrNull() ?: received.year
+        } else {
+            val named = Regex("""^(\d{1,2})\s+([a-z]{3})[a-z]*\.?\s*(\d{2,4})?$""", RegexOption.IGNORE_CASE).matchEntire(dateStr.trim())
+                ?: return fallback
+            d = named.groupValues[1].toInt()
+            mo = MONTHS[named.groupValues[2].lowercase()] ?: return fallback
+            y = named.groupValues[3].toIntOrNull() ?: received.year
+        }
+        if (y < 100) y += 2000
+        if (mo !in 1..12 || d !in 1..31) return fallback
+        var hh = received.hour
+        var mi = received.minute
+        var ss = received.second
+        if (timeStr != null) {
+            val t = Regex("""^(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?$""").matchEntire(timeStr.trim()) ?: return fallback
+            hh = t.groupValues[1].toInt()
+            mi = t.groupValues[2].toInt()
+            ss = t.groupValues[3].toIntOrNull() ?: 0
+        }
+        return try {
+            LocalDateTime.of(y, mo, d, hh, mi, ss).atZone(zone).format(ISO)
+        } catch (e: Exception) {
+            fallback
+        }
+    }
+
+    fun cleanMerchant(s: String?): String? {
+        if (s == null) return null
+        val v = s.replace(Regex("\\s+"), " ").trim(' ', ',', '.', ':', ';', '-', '!')
+        return v.ifEmpty { null }
+    }
+
+    private fun MatchResult.g(name: String): String? = try {
+        groups[name]?.value
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    fun applyRule(rule: Rule, text: String, receivedMs: Long, zone: ZoneId = ZoneId.systemDefault()): Parsed? {
+        val m = rule.pattern.find(text) ?: return null
+        val amount = parseRupiah(m.g("amount")) ?: return null
+        val type = rule.type ?: if (IN_KEYWORDS.containsMatchIn(m.g("type") ?: "")) "in" else "out"
+        return Parsed(
+            parser = "",
+            amount = amount,
+            type = type,
+            merchant = cleanMerchant(m.g("merchant")) ?: rule.merchant,
+            occurredAt = parseLocalDate(m.g("date"), m.g("time"), receivedMs, zone),
+        )
+    }
+
+    // ---------------- Parser bawaan ----------------
+    private const val A = """Rp\s?(?<amount>[\d.,]+)"""
+
+    val BUILTIN: List<SourceParser> = listOf(
+        SourceParser(
+            "bca", setOf("com.bca", "com.bca.mybca.omni"), r("""\b(m-Transfer|m-BCA|myBCA|BCA)\b"""),
+            listOf(
+                Rule(r("""Transaksi Debit $A di (?<merchant>.+?) pada (?<date>\d{2}[/-]\d{2}[/-]\d{2,4}) (?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)"""), "out"),
+                Rule(r("""m-Transfer BERHASIL ke (?<merchant>.+?) $A (?<date>\d{2}[/-]\d{2}[/-]\d{2,4}) (?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)"""), "out"),
+                Rule(r("""Pembayaran (?<merchant>.+?) $A BERHASIL pada (?<date>\d{2}[/-]\d{2}[/-]\d{2,4}) (?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)"""), "out"),
+                Rule(r("""Dana masuk $A dari (?<merchant>.+?) pada (?<date>\d{2}[/-]\d{2}[/-]\d{2,4}) (?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)"""), "in"),
+            ),
+        ),
+        SourceParser(
+            "mandiri", setOf("id.bmri.livin", "com.bankmandiri.livin"), r("""\b(Livin|Mandiri)\b"""),
+            listOf(
+                Rule(r("""Pembayaran berhasil! $A ke (?<merchant>.+?),? (?<date>\d{1,2} [A-Za-z]{3,9} \d{4}),? (?<time>\d{2}[:.]\d{2})"""), "out"),
+                Rule(r("""Transfer $A ke (?<merchant>.+?) berhasil pada (?<date>\d{1,2} [A-Za-z]{3,9} \d{4}),? (?<time>\d{2}[:.]\d{2})"""), "out"),
+                Rule(r("""Kamu menerima $A dari (?<merchant>.+?) pada (?<date>\d{1,2} [A-Za-z]{3,9} \d{4}),? (?<time>\d{2}[:.]\d{2})"""), "in"),
+            ),
+        ),
+        SourceParser(
+            "bri", setOf("id.co.bri.brimo"), r("""\b(BRImo|BRI)\b"""),
+            listOf(
+                Rule(r("""Pembayaran $A ke (?<merchant>.+?) tgl (?<date>\d{2}/\d{2}/\d{4}) (?<time>\d{2}:\d{2}(?::\d{2})?)"""), "out"),
+                Rule(r("""Transfer ke (?<merchant>.+?) sebesar $A berhasil pada (?<date>\d{2}/\d{2}/\d{4}) (?<time>\d{2}:\d{2}(?::\d{2})?)"""), "out"),
+                Rule(r("""menerima dana $A dari (?<merchant>.+?) pada (?<date>\d{2}/\d{2}/\d{4}) (?<time>\d{2}:\d{2}(?::\d{2})?)"""), "in"),
+            ),
+        ),
+        SourceParser(
+            "bni", setOf("id.bni.wondr", "src.com.bni"), r("""\b(BNI|wondr)\b"""),
+            listOf(
+                Rule(r("""Debit $A di (?<merchant>.+?) (?<date>\d{2}-\d{2}-\d{4}) (?<time>\d{2}:\d{2})"""), "out"),
+                Rule(r("""Kredit $A dari (?<merchant>.+?) (?<date>\d{2}-\d{2}-\d{4}) (?<time>\d{2}:\d{2})"""), "in"),
+            ),
+        ),
+        SourceParser(
+            "gopay", setOf("com.gojek.app", "com.gojek.gopay"), r("""\b(GoPay|Gojek|GoFood|GoRide|GoCar|GoMart|GoSend)\b"""),
+            listOf(
+                Rule(r("""Pembayaran $A ke (?<merchant>.+?) berhasil"""), "out"),
+                Rule(r("""Kamu bayar $A untuk (?<merchant>.+?)\.?$"""), "out"),
+                Rule(r("""Kamu terima $A dari (?<merchant>.+?)(?: via GoPay)?\.?$"""), "in"),
+                Rule(r("""Top ?Up GoPay $A berhasil"""), "in", "Top Up GoPay"),
+            ),
+        ),
+        SourceParser(
+            "ovo", setOf("ovo.id"), r("""\bOVO\b"""),
+            listOf(
+                Rule(r("""Pembayaran ke (?<merchant>.+?) sebesar $A berhasil\.?(?: (?<date>\d{2}/\d{2}/\d{2,4}) (?<time>\d{2}[:.]\d{2}))?"""), "out"),
+                Rule(r("""Kamu menerima transfer sebesar $A dari (?<merchant>.+?)\.?$"""), "in"),
+                Rule(r("""Top ?Up OVO(?: Cash)? $A berhasil"""), "in", "Top Up OVO"),
+            ),
+        ),
+        SourceParser(
+            "dana", setOf("id.dana"), Regex("""\bDANA\b"""),
+            listOf(
+                Rule(r("""Pembayaran $A ke (?<merchant>.+?) berhasil pakai DANA"""), "out"),
+                Rule(r("""Kamu dapat $A dari (?<merchant>.+?) di DANA"""), "in"),
+                Rule(r("""Isi saldo DANA $A berhasil"""), "in", "Isi Saldo DANA"),
+            ),
+        ),
+        SourceParser(
+            "shopeepay", setOf("com.shopeepay.id", "com.shopee.id"), r("""\bShopeePay\b"""),
+            listOf(
+                Rule(r("""Pembayaran sebesar $A untuk pesanan di (?<merchant>.+?) berhasil"""), "out"),
+                Rule(r("""Pengembalian dana $A dari (?<merchant>.+?) telah masuk"""), "in"),
+            ),
+        ),
+        // Notifikasi email: tidak pernah dicatat otomatis, hanya masuk antrean "Perlu dicek" (lihat Sources.isReceiptEmail).
+        SourceParser("email", EMAIL_PACKAGES, null, emptyList()),
+    )
+
+    /** Gmail, Outlook, Samsung Email. */
+    val EMAIL_PACKAGES: Set<String> get() = setOf("com.google.android.gm", "com.microsoft.office.outlook", "com.samsung.android.email.provider")
+
+    /** Package app yang notifikasinya dibaca. */
+    val WATCHED_PACKAGES: Set<String> = BUILTIN.flatMap { it.packages }.toSet()
+
+    /** Tanda notifikasi kemungkinan berisi transaksi (dipakai untuk daftar "belum terbaca"). */
+    private val MONEY_HINT = Regex("""Rp\s?\d""", RegexOption.IGNORE_CASE)
+    fun looksLikeMoney(text: String) = MONEY_HINT.containsMatchIn(text)
+
+    private fun run(p: SourceParser, text: String, receivedMs: Long, zone: ZoneId): Parsed? {
+        for (rule in p.rules) {
+            val res = applyRule(rule, text, receivedMs, zone) ?: continue
+            return res.copy(parser = p.name)
+        }
+        return null
+    }
+
+    /** Pilih parser dari package (lalu pola teks), kembalikan hasil atau null. */
+    fun parse(pkg: String?, rawText: String, receivedMs: Long, zone: ZoneId = ZoneId.systemDefault(), parsers: List<SourceParser> = BUILTIN): Parsed? {
+        val text = rawText.replace(Regex("\\s+"), " ").trim()
+        if (text.isEmpty()) return null
+        val bySource = parsers.firstOrNull { pkg != null && pkg.lowercase() in it.packages }
+        if (bySource != null) return run(bySource, text, receivedMs, zone)
+        val byDetect = parsers.firstOrNull { it.detect?.containsMatchIn(text) == true }
+        byDetect?.let { p -> run(p, text, receivedMs, zone)?.let { return it } }
+        for (p in parsers) {
+            if (p === byDetect) continue
+            run(p, text, receivedMs, zone)?.let { return it }
+        }
+        return null
+    }
+
+    /** Tebakan nominal pertama "Rp ..." untuk mengisi form tambah manual. */
+    fun guessAmount(text: String): Long? =
+        Regex("""Rp\s?([\d.,]+)""", RegexOption.IGNORE_CASE).find(text)?.let { parseRupiah(it.groupValues[1]) }
+}

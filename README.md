@@ -1,0 +1,40 @@
+# CatatOtomatis (Android, full lokal)
+
+App Android yang membaca notifikasi bank/e-wallet di HP, lalu otomatis mencatat transaksi, mengkategorikan, menghitung sisa anggaran, dan memberi pengingat 80%/100%. Semuanya tersimpan di SQLite di HP. Tidak ada server dan tidak ada data yang dikirim ke luar. Logikanya port dari backend Node di folder induk (`../src`).
+
+Kotlin murni tanpa AndroidX, UI dibuat programmatic (pola sama dengan StudyLock). Package: `com.fazle.catatotomatis`.
+
+## File penting
+- `Parsers.kt`: regex per bank/e-wallet + daftar package yang dibaca (`WATCHED_PACKAGES`). **Bagian yang paling mungkin perlu di-tune** begitu ada notifikasi asli.
+- `NotifListener.kt`: NotificationListenerService, hanya memproses package keuangan.
+- `Db.kt`: database lokal (transaksi, kategori, aturan merchant, anggaran, alert, notifikasi gagal).
+- `Categorizer.kt`, `Calc.kt`: logika murni (diuji di `LogicTest`).
+- `Sources.kt`: nama tampilan tiap sumber + tebakan merchant untuk notifikasi yang belum terbaca.
+- `Prefs.kt`: pengaturan (kunci sidik jari, sembunyikan nominal, pengingat, app yang tidak dibaca).
+- `Ui.kt`: warna, komponen, dan ikon (vektor di `res/drawable`) sesuai desain di Claude Design.
+- `MainActivity.kt`: navigasi tab + layar turunan, snackbar "Batalkan", geser kiri/kanan ganti bulan, kunci sidik jari.
+- Layar: `HomeScreens.kt` (Beranda, Transaksi), `BudgetMoreScreens.kt` (Anggaran, Lainnya), `SubScreens.kt` (Perlu dicek, Kalender, Detail, Izin), `AddSheet.kt` (Tambah dengan keypad kalkulator).
+- `AssetScreens.kt` (tab Aset, detail hutang/aset, lembar tambah), `Wealth.kt` (hitungan kekayaan bersih, diuji), `Reminders.kt` (pengingat jatuh tempo & perbarui aset, sekitar jam 09.00).
+
+## Fitur
+- Beranda: sisa anggaran + jatah aman per hari, ringkasan keluar/masuk/selisih, per kategori vs bulan lalu, mata untuk menutup nominal.
+- Perlu dicek: notifikasi ber-"Rp" yang formatnya belum dikenali. Bisa dicentang beberapa lalu dicatat sekaligus, diabaikan (bisa dibatalkan), atau "jangan baca app ini lagi".
+- Kalender: pengeluaran per tanggal, oranye kalau lewat jatah harian.
+- Tambah: keypad dengan + dan −, saran merchant yang sering dipakai, pilih tanggal.
+- Aset: kekayaan bersih = aset + piutang − hutang, grafik 6 bulan. Nilai aset diisi sendiri (tanpa internet); yang tidak diperbarui >30 hari diberi tanda.
+- Hutang & piutang: jatuh tempo + pengingat H-1, catat cicilan, tandai lunas. Uang pinjaman bisa dicatat di Transaksi sebagai "Pinjaman", tapi tidak dihitung ke anggaran dan ringkasan.
+- Email: notifikasi Gmail/Outlook/Samsung Email yang tampak seperti struk (ada Rp, bukan promo) masuk ke "Perlu dicek". Tidak pernah dicatat otomatis, dan hanya subjek + cuplikan yang terbaca.
+- Lainnya: kunci sidik jari/PIN, sembunyikan nominal, matikan pengingat, pilih app yang dibaca, hapus aturan merchant hasil koreksi, ekspor CSV.
+
+## Build & install
+```
+JAVA_HOME="C:/Program Files/Android/Android Studio/jbr" ./gradlew test assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+Setelah install: buka app dan aktifkan akses notifikasi dari tombol di app. Kalau toggle abu-abu: Info aplikasi, titik tiga, "Izinkan pengaturan terbatas".
+
+## Menambah format notifikasi baru
+1. Notifikasi yang mengandung "Rp" tapi tidak terbaca masuk ke layar "Perlu dicek" di app.
+2. Salin teksnya (samarkan nama/nomor rekening) ke `LogicTest`/`Fixtures.kt` sebagai kasus baru.
+3. Tambahkan `Rule` di parser yang sesuai di `Parsers.kt` (named group `amount` wajib, plus `merchant`, `date`, `time`).
+4. `./gradlew test assembleDebug`, lalu install ulang (data di HP tetap ada).

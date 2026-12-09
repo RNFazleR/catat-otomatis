@@ -1,0 +1,18 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+
+# file pribadi / referensi, jangan diunggah
+Dokumen dari Fazle*
+*.apk
+*.aab
+*.keystore
+*.jks
+*.db
+*.csv
+.env
