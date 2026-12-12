@@ -207,6 +207,39 @@ fun MainActivity.moreScreen(): View {
             addView(icon(R.drawable.ic_chevron_right, C.MUTED, 18))
             onTap(12) { open(MainActivity.Sub.Setup) }
         })
+        if (enabled) {
+            addView(divider())
+            val stopped = listenerStopped()
+            addView(hbox(12) {
+                pad(0, 10)
+                minimumHeight = dp(56)
+                addView(vbox(2) {
+                    addView(text("Status pembacaan", 15f, 600))
+                    val last = prefs.lastReadMs
+                    val desc = when {
+                        stopped -> "Terhenti. Tap untuk memperbaiki."
+                        last == 0L -> "Belum ada notifikasi dari app keuangan sejak dipasang."
+                        else -> "Terakhir membaca ${Sources.label(prefs.lastReadPkg)}, ${ago(last)}."
+                    }
+                    addView(text(desc, 12f, 400, if (stopped) C.DANGER else C.MUTED))
+                }.lp(0, WRAP, 1f))
+                addView(if (stopped) pill("Terhenti", C.DANGER_SOFT, C.DANGER) else pill("Berjalan", C.PRIMARY_SOFT, C.PRIMARY_DARK))
+                if (stopped) onTap(12) { fixListener() }
+            })
+            if (!ignoringBattery()) {
+                addView(divider())
+                addView(hbox(12) {
+                    pad(0, 10)
+                    minimumHeight = dp(56)
+                    addView(vbox(2) {
+                        addView(text("Izinkan jalan di latar belakang", 15f, 600))
+                        addView(text("Supaya penghemat baterai tidak menghentikan pembacaan notifikasi. Di Samsung, pastikan juga app ini tidak masuk daftar \"app tidur\".", 12f, 400, C.MUTED))
+                    }.lp(0, WRAP, 1f))
+                    addView(icon(R.drawable.ic_chevron_right, C.MUTED, 18))
+                    onTap(12) { requestBatteryExemption() }
+                })
+            }
+        }
         addView(divider())
         val disabled = prefs.disabledSources
         val on = Sources.LABELS.keys.count { it !in disabled }

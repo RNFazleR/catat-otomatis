@@ -1,6 +1,8 @@
 package com.fazle.catatotomatis
 
 import android.app.Notification
+import android.os.Bundle
+import android.os.Parcelable
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -14,6 +16,8 @@ class NotifListener : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
         Reminders.schedule(this) // layanan ini hidup lagi setelah HP restart, jadi pengingat ikut terpasang lagi
+        // Notifikasi yang masih tampil (mis. masuk saat layanan mati) ikut diperiksa; duplikat diabaikan oleh Db.
+        try { activeNotifications?.forEach { handle(it) } } catch (e: Exception) { Log.w(TAG, "Gagal membaca notifikasi aktif", e) }
     }
 
     override fun onListenerDisconnected() {
@@ -21,24 +25,30 @@ class NotifListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        sbn ?: return
+        sbn?.let { handle(it) }
+    }
+
+    private fun handle(sbn: StatusBarNotification) {
         if (sbn.packageName !in Parsers.WATCHED_PACKAGES) return
         val source = Sources.of(sbn.packageName)
-        if (source != null && source in Prefs(this).disabledSources) return // dimatikan user di Lainnya
+        val prefs = Prefs(this)
+        if (source != null && source in prefs.disabledSources) return // dimatikan user di Lainnya
         val n = sbn.notification
-        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-        val text = textOf(n)
-        if (text.isBlank()) return
-        if (source == "email" && !Sources.isReceiptEmail(text)) return // email biasa & promo diabaikan
-        try {
-            val parsed = Parsers.parse(sbn.packageName, text, sbn.postTime)
-            val result = Db.get(this).processNotification(sbn.packageName, text, sbn.postTime, parsed) ?: return
-            if (result.tx != null && !result.duplicate) {
-                Log.i(TAG, "Tercatat ${result.tx.type} ${result.tx.amount} dari ${sbn.packageName}")
+        val texts = textsOf(n)
+        if (texts.isEmpty()) return
+        prefs.markRead(sbn.packageName)
+        // Waktu kejadian dari app (lebih stabil saat notifikasi diperbarui), fallback waktu tampil.
+        val whenMs = n.`when`.takeIf { it > 0 } ?: sbn.postTime
+        for (text in texts) {
+            if (source == "email" && !Sources.isReceiptEmail(text)) continue // email biasa & promo diabaikan
+            try {
+                val parsed = Parsers.parse(sbn.packageName, text, whenMs)
+                val result = Db.get(this).processNotification(sbn.packageName, text, whenMs, parsed) ?: continue
+                if (result.tx != null && !result.duplicate) Log.i(TAG, "Tercatat ${result.tx.type} ${result.tx.amount} dari ${sbn.packageName}")
+                for (alert in result.alerts) Notifier.budgetAlert(this, alert)
+            } catch (e: Exception) {
+                Log.w(TAG, "Gagal memproses notifikasi dari ${sbn.packageName}", e)
             }
-            for (alert in result.alerts) Notifier.budgetAlert(this, alert)
-        } catch (e: Exception) {
-            Log.w(TAG, "Gagal memproses notifikasi dari ${sbn.packageName}", e)
         }
     }
 
@@ -48,17 +58,29 @@ class NotifListener : NotificationListenerService() {
         @Volatile
         var instance: NotifListener? = null
 
-        fun isRunning() = instance != null
-
-        /** Gabungan judul + isi (bigText bila ada) notifikasi. */
-        fun textOf(n: Notification): String {
+        /**
+         * Teks yang diproses dari satu notifikasi. Notifikasi bertumpuk (InboxStyle) atau bergaya chat
+         * (MessagingStyle) bisa berisi beberapa transaksi: tiap baris diproses sendiri.
+         * Ringkasan grup ("3 notifikasi baru") tanpa baris dilewati karena isinya ada di notifikasi anaknya.
+         */
+        fun textsOf(n: Notification): List<String> {
             val e = n.extras
             val title = e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+            fun join(body: String) = listOf(title, body).filter { it.isNotBlank() }.joinToString(". ")
+
+            val lines = e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() }?.filter { it.isNotBlank() }.orEmpty()
+            @Suppress("DEPRECATION")
+            val messages = (e.getParcelableArray(Notification.EXTRA_MESSAGES) as Array<Parcelable>?)
+                ?.mapNotNull { (it as? Bundle)?.getCharSequence("text")?.toString() }?.filter { it.isNotBlank() }.orEmpty()
+            val many = lines.ifEmpty { messages }
+            if (many.size > 1) return many.map(::join)
+
+            if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return emptyList()
             val body = e.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
                 ?: e.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-                ?: e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString(" ")
+                ?: many.firstOrNull()
                 ?: ""
-            return listOf(title, body).filter { it.isNotBlank() }.joinToString(". ")
+            return listOf(join(body)).filter { it.isNotBlank() }
         }
     }
 }

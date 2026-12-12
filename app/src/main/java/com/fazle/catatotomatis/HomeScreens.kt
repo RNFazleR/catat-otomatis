@@ -78,6 +78,17 @@ fun MainActivity.homeScreen(): View {
             }.lp(0, WRAP, 1f))
             onTap(18) { open(MainActivity.Sub.Setup) }
         })
+    } else if (listenerStopped()) {
+        col.addView(hbox(12) {
+            background = round(C.DANGER_SOFT, 18)
+            pad(14)
+            addView(icon(R.drawable.ic_info, C.DANGER, 20))
+            addView(vbox(2) {
+                addView(text("Pembacaan notifikasi terhenti", 14f, 700, C.DANGER))
+                addView(text("Biasanya karena HP menghemat baterai. Tap untuk memperbaiki.", 13f, 400, C.INK))
+            }.lp(0, WRAP, 1f))
+            onTap(18) { fixListener() }
+        })
     }
 
     // kartu sisa anggaran

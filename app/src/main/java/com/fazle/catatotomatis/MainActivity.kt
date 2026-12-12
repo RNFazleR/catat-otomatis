@@ -116,6 +116,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Db.onChange = { render() }
+        ensureListener()
         render()
     }
 
@@ -348,6 +349,52 @@ class MainActivity : Activity() {
     fun listenerEnabled(): Boolean {
         val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
         return flat.split(":").any { it.startsWith("$packageName/") }
+    }
+
+    // ---- kesehatan layanan baca notifikasi ----
+    private var rebindAt = 0L
+
+    /** Akses aktif tapi layanannya tidak tersambung (mis. dimatikan penghemat baterai): minta sistem menyambungkan lagi. */
+    private fun ensureListener() {
+        if (!listenerEnabled() || NotifListener.instance != null) return
+        rebindAt = System.currentTimeMillis()
+        try {
+            android.service.notification.NotificationListenerService.requestRebind(android.content.ComponentName(this, NotifListener::class.java))
+        } catch (e: Exception) { /* sistem menolak; status "terhenti" akan tampil */ }
+        handler.postDelayed({ render() }, 3000)
+    }
+
+    /** Akses aktif, sudah dicoba disambung ulang, tapi layanan tetap mati. */
+    fun listenerStopped() = listenerEnabled() && NotifListener.instance == null && rebindAt > 0 &&
+        System.currentTimeMillis() - rebindAt > 2500
+
+    fun ignoringBattery() = getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    /** Dialog sistem "izinkan jalan di latar belakang"; user yang memilih. */
+    fun requestBatteryExemption() {
+        try {
+            startActivity(android.content.Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            startActivity(android.content.Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
+    /** Perbaikan saat layanan terhenti: baterai dulu, lalu matikan-nyalakan akses. */
+    fun fixListener() {
+        if (!ignoringBattery()) { requestBatteryExemption(); return }
+        toast("Matikan lalu nyalakan lagi akses untuk CatatOtomatis")
+        startActivity(android.content.Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    /** "5 menit lalu", "3 jam lalu", "2 hari lalu". */
+    fun ago(ms: Long): String {
+        val min = (System.currentTimeMillis() - ms) / 60_000
+        return when {
+            min < 1 -> "baru saja"
+            min < 60 -> "$min menit lalu"
+            min < 60 * 24 -> "${min / 60} jam lalu"
+            else -> "${min / (60 * 24)} hari lalu"
+        }
     }
 
     fun notifPermissionGranted() = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

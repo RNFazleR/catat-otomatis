@@ -121,11 +121,11 @@ object Parsers {
     }
 
     // ---------------- Parser bawaan ----------------
-    private const val A = """Rp\s?(?<amount>[\d.,]+)"""
+    private const val A = """(?:Rp\.?|IDR)\s?(?<amount>[\d.,]+)"""
 
     val BUILTIN: List<SourceParser> = listOf(
         SourceParser(
-            "bca", setOf("com.bca", "com.bca.mybca.omni"), r("""\b(m-Transfer|m-BCA|myBCA|BCA)\b"""),
+            "bca", setOf("com.bca", "com.bca.mybca.omni", "com.bca.mybca.omni.android"), r("""\b(m-Transfer|m-BCA|myBCA|BCA)\b"""),
             listOf(
                 Rule(r("""Transaksi Debit $A di (?<merchant>.+?) pada (?<date>\d{2}[/-]\d{2}[/-]\d{2,4}) (?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)"""), "out"),
                 Rule(r("""m-Transfer BERHASIL ke (?<merchant>.+?) $A (?<date>\d{2}[/-]\d{2}[/-]\d{2,4}) (?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)"""), "out"),
@@ -188,6 +188,16 @@ object Parsers {
                 Rule(r("""Pengembalian dana $A dari (?<merchant>.+?) telah masuk"""), "in"),
             ),
         ),
+        // App keuangan lain: formatnya belum dikenal, jadi notifikasi ber-Rp masuk "Perlu dicek" dulu.
+        SourceParser("jago", setOf("com.jago.digitalBanking"), null, emptyList()),
+        SourceParser("seabank", setOf("id.co.bankbkemobile.digitalbank"), null, emptyList()),
+        SourceParser("blu", setOf("com.bcadigital.blu"), null, emptyList()),
+        SourceParser("jenius", setOf("com.btpn.dc"), null, emptyList()),
+        SourceParser("linkaja", setOf("com.telkom.mwallet"), null, emptyList()),
+        SourceParser("flip", setOf("id.flip"), null, emptyList()),
+        SourceParser("bsi", setOf("com.bsm.activity2"), null, emptyList()),
+        SourceParser("octo", setOf("id.co.cimbniaga.mobile.android"), null, emptyList()),
+        SourceParser("neo", setOf("com.bnc.finance"), null, emptyList()),
         // Notifikasi email: tidak pernah dicatat otomatis, hanya masuk antrean "Perlu dicek" (lihat Sources.isReceiptEmail).
         SourceParser("email", EMAIL_PACKAGES, null, emptyList()),
     )
@@ -199,7 +209,7 @@ object Parsers {
     val WATCHED_PACKAGES: Set<String> = BUILTIN.flatMap { it.packages }.toSet()
 
     /** Tanda notifikasi kemungkinan berisi transaksi (dipakai untuk daftar "belum terbaca"). */
-    private val MONEY_HINT = Regex("""Rp\s?\d""", RegexOption.IGNORE_CASE)
+    private val MONEY_HINT = Regex("""(?:Rp\.?|IDR)\s?\d""", RegexOption.IGNORE_CASE)
     fun looksLikeMoney(text: String) = MONEY_HINT.containsMatchIn(text)
 
     private fun run(p: SourceParser, text: String, receivedMs: Long, zone: ZoneId): Parsed? {
@@ -227,5 +237,5 @@ object Parsers {
 
     /** Tebakan nominal pertama "Rp ..." untuk mengisi form tambah manual. */
     fun guessAmount(text: String): Long? =
-        Regex("""Rp\s?([\d.,]+)""", RegexOption.IGNORE_CASE).find(text)?.let { parseRupiah(it.groupValues[1]) }
+        Regex("""(?:Rp\.?|IDR)\s?([\d.,]+)""", RegexOption.IGNORE_CASE).find(text)?.let { parseRupiah(it.groupValues[1]) }
 }

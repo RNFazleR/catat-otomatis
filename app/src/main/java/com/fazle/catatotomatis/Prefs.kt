@@ -18,4 +18,9 @@ class Prefs(ctx: Context) {
     var disabledSources: Set<String>
         get() = sp.getStringSet("disabled_sources", emptySet())!!.toSet()
         set(v) = sp.edit().putStringSet("disabled_sources", v).apply()
+
+    /** Kapan & dari app mana notifikasi keuangan terakhir terbaca (untuk cek layanan masih jalan). */
+    val lastReadMs: Long get() = sp.getLong("last_read_ms", 0)
+    val lastReadPkg: String? get() = sp.getString("last_read_pkg", null)
+    fun markRead(pkg: String) = sp.edit().putLong("last_read_ms", System.currentTimeMillis()).putString("last_read_pkg", pkg).apply()
 }

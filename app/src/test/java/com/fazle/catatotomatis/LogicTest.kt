@@ -160,4 +160,18 @@ class LogicTest {
         assertEquals("email", Sources.of("com.google.android.gm"))
         assertNull(Parsers.parse("com.google.android.gm", "Pembayaran berhasil Rp150.000", 0L))
     }
+
+    @Test
+    fun formatNominalLainDanAppBaru() {
+        // "Rp." dengan titik dan "IDR" juga dikenali sebagai nominal
+        assertTrue(Parsers.looksLikeMoney("Transfer masuk IDR 50.000 dari BUDI"))
+        assertTrue(Parsers.looksLikeMoney("Pembayaran Rp. 27.500 berhasil"))
+        assertEquals(27500L, Parsers.guessAmount("Pembayaran Rp. 27.500 berhasil"))
+        assertEquals(45000L, Parsers.parse("com.gojek.app", "Pembayaran Rp. 45.000 ke GoFood - Sate Pak Kumis berhasil.", 0L, wib)?.amount)
+        // App keuangan yang formatnya belum dikenal: tidak dicatat otomatis (masuk "Perlu dicek")
+        assertEquals("jago", Sources.of("com.jago.digitalBanking"))
+        assertEquals("Jago", Sources.label("com.jago.digitalBanking"))
+        assertNull(Parsers.parse("com.jago.digitalBanking", "Kamu menerima Rp100.000 dari ANDI", 0L, wib))
+        assertTrue("com.bca.mybca.omni.android" in Parsers.WATCHED_PACKAGES)
+    }
 }

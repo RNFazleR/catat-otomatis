@@ -4,7 +4,9 @@ package com.fazle.catatotomatis
 object Sources {
     val LABELS: Map<String, String> = linkedMapOf(
         "bca" to "BCA", "mandiri" to "Livin’ Mandiri", "bri" to "BRImo", "bni" to "BNI wondr",
-        "gopay" to "GoPay", "ovo" to "OVO", "dana" to "DANA", "shopeepay" to "ShopeePay", "email" to "Email",
+        "gopay" to "GoPay", "ovo" to "OVO", "dana" to "DANA", "shopeepay" to "ShopeePay",
+        "jago" to "Jago", "seabank" to "SeaBank", "blu" to "blu", "jenius" to "Jenius", "linkaja" to "LinkAja",
+        "flip" to "Flip", "bsi" to "BSI", "octo" to "OCTO", "neo" to "neo+", "email" to "Email",
     )
     val INITIALS: Map<String, String> = mapOf(
         "bca" to "BC", "mandiri" to "MD", "bri" to "BR", "bni" to "BN",

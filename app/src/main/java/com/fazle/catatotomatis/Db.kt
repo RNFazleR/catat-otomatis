@@ -175,7 +175,10 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         val db = writableDatabase
         if (parsed == null) {
             if (!Parsers.looksLikeMoney(text)) return null // bukan transaksi (mis. promo tanpa nominal)
-            val already = query("SELECT 1 FROM raw_notifications WHERE source_app = ? AND text = ?", pkg, text) { 1 }.isNotEmpty()
+            val already = query(
+                "SELECT 1 FROM raw_notifications WHERE source_app = ? AND text = ? AND ABS(received_at - ?) < ?",
+                pkg, text, receivedMs.toString(), DEDUP_WINDOW_MS.toString(),
+            ) { 1 }.isNotEmpty()
             if (!already) {
                 db.insert("raw_notifications", null, ContentValues().apply {
                     put("source_app", pkg); put("text", text); put("received_at", receivedMs); put("parse_status", "failed")
@@ -185,7 +188,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
             return ProcessResult(null, false, emptyList())
         }
 
-        val hash = rawHash(pkg, text)
+        // Teks sama dalam 2 menit = notifikasi yang diperbarui/dikirim ulang. Lebih dari itu = transaksi baru.
+        val bucket = receivedMs / DEDUP_WINDOW_MS
+        val hash = rawHash(pkg, "$text|$bucket")
+        val earlier = query("$TX_SELECT WHERE t.raw_hash = ?", rawHash(pkg, "$text|${bucket - 1}"), mapper = ::toTx).firstOrNull()
+        if (earlier != null) return ProcessResult(earlier, true, emptyList())
         val ts = now()
         val values = ContentValues().apply {
             put("amount", parsed.amount); put("type", parsed.type); put("merchant", parsed.merchant)
@@ -566,6 +573,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         }
 
         fun now(): String = Instant.now().toString()
+
+        const val DEDUP_WINDOW_MS = 120_000L
 
         fun rawHash(source: String, text: String): String {
             val norm = "${source.trim().lowercase()}|${text.lowercase().replace(Regex("\\s+"), " ").trim()}"

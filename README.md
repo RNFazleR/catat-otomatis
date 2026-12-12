@@ -24,6 +24,8 @@ Kotlin murni tanpa AndroidX, UI dibuat programmatic (pola sama dengan StudyLock)
 - Aset: kekayaan bersih = aset + piutang − hutang, grafik 6 bulan. Nilai aset diisi sendiri (tanpa internet); yang tidak diperbarui >30 hari diberi tanda.
 - Hutang & piutang: jatuh tempo + pengingat H-1, catat cicilan, tandai lunas. Uang pinjaman bisa dicatat di Transaksi sebagai "Pinjaman", tapi tidak dihitung ke anggaran dan ringkasan.
 - Email: notifikasi Gmail/Outlook/Samsung Email yang tampak seperti struk (ada Rp, bukan promo) masuk ke "Perlu dicek". Tidak pernah dicatat otomatis, dan hanya subjek + cuplikan yang terbaca.
+- Status pembacaan (Lainnya): kapan notifikasi keuangan terakhir terbaca. Kalau layanan dimatikan penghemat baterai, app mencoba menyambung ulang dan menampilkan peringatan di Beranda.
+- Nominal dikenali dalam bentuk "Rp", "Rp." dan "IDR". Teks sama dari app yang sama dianggap duplikat hanya bila muncul dalam 2 menit.
 - Lainnya: kunci sidik jari/PIN, sembunyikan nominal, matikan pengingat, pilih app yang dibaca, hapus aturan merchant hasil koreksi, ekspor CSV.
 
 ## Build & install
