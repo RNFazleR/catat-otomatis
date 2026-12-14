@@ -17,8 +17,9 @@ data class Parsed(
 /**
  * Aturan regex. Named group: amount (wajib), merchant, date, time, type.
  * type tetap ("in"/"out"), atau null = deteksi dari teks group `type`.
+ * lines = cocokkan ke teks yang baris-barisnya dipertahankan (untuk email struk berformat label/nilai).
  */
-data class Rule(val pattern: Regex, val type: String? = null, val merchant: String? = null)
+data class Rule(val pattern: Regex, val type: String? = null, val merchant: String? = null, val lines: Boolean = false)
 
 data class SourceParser(
     val name: String,
@@ -154,6 +155,7 @@ object Parsers {
             listOf(
                 Rule(r("""Debit $A di (?<merchant>.+?) (?<date>\d{2}-\d{2}-\d{4}) (?<time>\d{2}:\d{2})"""), "out"),
                 Rule(r("""Kredit $A dari (?<merchant>.+?) (?<date>\d{2}-\d{2}-\d{4}) (?<time>\d{2}:\d{2})"""), "in"),
+                Rule(r("""Top-?up sebesar $A ke (?<merchant>.+?) udah berhasil"""), "out"),
             ),
         ),
         SourceParser(
@@ -163,6 +165,9 @@ object Parsers {
                 Rule(r("""Kamu bayar $A untuk (?<merchant>.+?)\.?$"""), "out"),
                 Rule(r("""Kamu terima $A dari (?<merchant>.+?)(?: via GoPay)?\.?$"""), "in"),
                 Rule(r("""Top ?Up GoPay $A berhasil"""), "in", "Top Up GoPay"),
+                Rule(r("""Top ?up $A via \S+ udah masuk"""), "in", "Top Up GoPay"),
+                Rule(r("""berhasil membayar $A di (?<merchant>.+?)(?: - gopay)?!?$"""), "out"),
+                Rule(r("""menerima (?<merchant>.+?) sebanyak $A"""), "in"),
             ),
         ),
         SourceParser(
@@ -198,8 +203,17 @@ object Parsers {
         SourceParser("bsi", setOf("com.bsm.activity2"), null, emptyList()),
         SourceParser("octo", setOf("id.co.cimbniaga.mobile.android"), null, emptyList()),
         SourceParser("neo", setOf("com.bnc.finance"), null, emptyList()),
-        // Notifikasi email: tidak pernah dicatat otomatis, hanya masuk antrean "Perlu dicek" (lihat Sources.isReceiptEmail).
-        SourceParser("email", EMAIL_PACKAGES, null, emptyList()),
+        // Email: hanya struk bank yang formatnya dikenal yang dicatat otomatis; email struk lain masuk "Perlu dicek".
+        SourceParser(
+            "email", EMAIL_PACKAGES, null,
+            listOf(
+                // Struk QRIS wondr by BNI: label dan nilainya di baris terpisah.
+                Rule(
+                    r("""bayar pakai QRIS[\s\S]*?\nPenerima\n(?<merchant>[^\n]+)[\s\S]*?\nTanggal\n(?<date>\d{1,2} [A-Za-z]{3,9} \d{4})\nWaktu\n(?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)[\s\S]*?\nTotal\n$A"""),
+                    "out", lines = true,
+                ),
+            ),
+        ),
     )
 
     /** Gmail, Outlook, Samsung Email. */
@@ -212,9 +226,9 @@ object Parsers {
     private val MONEY_HINT = Regex("""(?:Rp\.?|IDR)\s?\d""", RegexOption.IGNORE_CASE)
     fun looksLikeMoney(text: String) = MONEY_HINT.containsMatchIn(text)
 
-    private fun run(p: SourceParser, text: String, receivedMs: Long, zone: ZoneId): Parsed? {
+    private fun run(p: SourceParser, text: String, lined: String, receivedMs: Long, zone: ZoneId): Parsed? {
         for (rule in p.rules) {
-            val res = applyRule(rule, text, receivedMs, zone) ?: continue
+            val res = applyRule(rule, if (rule.lines) lined else text, receivedMs, zone) ?: continue
             return res.copy(parser = p.name)
         }
         return null
@@ -224,13 +238,14 @@ object Parsers {
     fun parse(pkg: String?, rawText: String, receivedMs: Long, zone: ZoneId = ZoneId.systemDefault(), parsers: List<SourceParser> = BUILTIN): Parsed? {
         val text = rawText.replace(Regex("\\s+"), " ").trim()
         if (text.isEmpty()) return null
+        val lined = rawText.lines().map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }.joinToString("\n")
         val bySource = parsers.firstOrNull { pkg != null && pkg.lowercase() in it.packages }
-        if (bySource != null) return run(bySource, text, receivedMs, zone)
+        if (bySource != null) return run(bySource, text, lined, receivedMs, zone)
         val byDetect = parsers.firstOrNull { it.detect?.containsMatchIn(text) == true }
-        byDetect?.let { p -> run(p, text, receivedMs, zone)?.let { return it } }
+        byDetect?.let { p -> run(p, text, lined, receivedMs, zone)?.let { return it } }
         for (p in parsers) {
             if (p === byDetect) continue
-            run(p, text, receivedMs, zone)?.let { return it }
+            run(p, text, lined, receivedMs, zone)?.let { return it }
         }
         return null
     }

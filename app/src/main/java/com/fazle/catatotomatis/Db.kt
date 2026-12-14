@@ -174,7 +174,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
     fun processNotification(pkg: String, text: String, receivedMs: Long, parsed: Parsed?): ProcessResult? {
         val db = writableDatabase
         if (parsed == null) {
-            if (!Parsers.looksLikeMoney(text)) return null // bukan transaksi (mis. promo tanpa nominal)
+            if (!Parsers.looksLikeMoney(text) || Sources.isPromo(text)) return null // bukan transaksi (promo/iklan)
             val already = query(
                 "SELECT 1 FROM raw_notifications WHERE source_app = ? AND text = ? AND ABS(received_at - ?) < ?",
                 pkg, text, receivedMs.toString(), DEDUP_WINDOW_MS.toString(),
@@ -193,6 +193,13 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         val hash = rawHash(pkg, "$text|$bucket")
         val earlier = query("$TX_SELECT WHERE t.raw_hash = ?", rawHash(pkg, "$text|${bucket - 1}"), mapper = ::toTx).firstOrNull()
         if (earlier != null) return ProcessResult(earlier, true, emptyList())
+        // Notifikasi yang sama pernah gagal dibaca: kalau sudah ditangani di "Perlu dicek" (dicatat/diabaikan), jangan dicatat lagi;
+        // kalau masih menunggu, catat sekarang dan keluarkan dari antrean.
+        val prior = query(
+            "SELECT id, parse_status FROM raw_notifications WHERE source_app = ? AND text = ? AND parse_status != 'ok' AND ABS(received_at - ?) < ?",
+            pkg, text, receivedMs.toString(), HANDLED_WINDOW_MS.toString(),
+        ) { it.getLong(0) to it.getString(1) }
+        if (prior.any { it.second != "failed" }) return ProcessResult(null, true, emptyList())
         val ts = now()
         val values = ContentValues().apply {
             put("amount", parsed.amount); put("type", parsed.type); put("merchant", parsed.merchant)
@@ -203,6 +210,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         val duplicate = inserted == -1L
         val tx = query("$TX_SELECT WHERE t.raw_hash = ?", hash, mapper = ::toTx).first()
         if (!duplicate) {
+            prior.forEach { db.delete("raw_notifications", "id = ?", arrayOf(it.first.toString())) }
             db.insert("raw_notifications", null, ContentValues().apply {
                 put("source_app", pkg); put("text", text); put("received_at", receivedMs); put("parse_status", "ok"); put("transaction_id", tx.id)
             })
@@ -215,7 +223,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
     fun failedNotifications(): List<RawNotif> =
         query("SELECT id, source_app, text, received_at FROM raw_notifications WHERE parse_status = 'failed' ORDER BY received_at DESC LIMIT 50") {
             RawNotif(it.getLong(0), it.getString(1), it.getString(2), it.getLong(3))
-        }
+        }.filterNot { Sources.isPromo(it.text) } // promo yang terlanjur tersimpan versi lama
 
     fun dismissFailed(id: Long, transactionId: Long? = null) {
         writableDatabase.execSQL("UPDATE raw_notifications SET parse_status = 'dismissed', transaction_id = ? WHERE id = ?", arrayOf(transactionId, id))
@@ -575,6 +583,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         fun now(): String = Instant.now().toString()
 
         const val DEDUP_WINDOW_MS = 120_000L
+        /** Jendela untuk mengenali notifikasi lama yang sudah ditangani di "Perlu dicek" (waktu versi lama bisa sedikit beda). */
+        const val HANDLED_WINDOW_MS = 3_600_000L
 
         fun rawHash(source: String, text: String): String {
             val norm = "${source.trim().lowercase()}|${text.lowercase().replace(Regex("\\s+"), " ").trim()}"

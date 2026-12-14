@@ -42,10 +42,13 @@ object Sources {
         RegexOption.IGNORE_CASE,
     )
     private val PROMO = Regex(
-        """promo|diskon|voucher|cashback (?:hingga|s\.?d|up to)|hemat|gratis ongkir|flash ?sale|newsletter|penawaran|potongan|kupon|berlangganan sekarang""",
+        """promo|diskon|voucher|cashback (?:hingga|s\.?d|up to)|hemat|gratis ongkir|flash ?sale|newsletter|penawaran|potongan|kupon|berlangganan sekarang|\bklaim\b""",
         RegexOption.IGNORE_CASE,
     )
 
     /** Email yang tampak seperti struk/bukti transaksi, bukan promo. Hanya ini yang masuk antrean. */
-    fun isReceiptEmail(text: String): Boolean = Parsers.looksLikeMoney(text) && RECEIPT.containsMatchIn(text) && !PROMO.containsMatchIn(text)
+    fun isReceiptEmail(text: String): Boolean = Parsers.looksLikeMoney(text) && RECEIPT.containsMatchIn(text) && !isPromo(text)
+
+    /** Promo/iklan dari app keuangan: punya nominal tapi bukan transaksi. */
+    fun isPromo(text: String): Boolean = PROMO.containsMatchIn(text)
 }

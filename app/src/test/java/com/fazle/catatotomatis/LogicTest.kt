@@ -174,4 +174,35 @@ class LogicTest {
         assertNull(Parsers.parse("com.jago.digitalBanking", "Kamu menerima Rp100.000 dari ANDI", 0L, wib))
         assertTrue("com.bca.mybca.omni.android" in Parsers.WATCHED_PACKAGES)
     }
+
+    @Test
+    fun formatGopayBniDanStrukEmailWondr() {
+        fun p(pkg: String, t: String) = Parsers.parse(pkg, t, 1796551200000L, wib)
+        p("com.gojek.gopay", "GoPay. Hore, kamu berhasil membayar Rp20.800 di Warung Contoh - gopay!")!!.let {
+            assertEquals(20800L, it.amount); assertEquals("out", it.type); assertEquals("Warung Contoh", it.merchant)
+        }
+        p("com.gojek.gopay", "Top up berhasil. Top up Rp20.000 via BNI udah masuk.")!!.let {
+            assertEquals(20000L, it.amount); assertEquals("in", it.type)
+        }
+        p("com.gojek.gopay", "GoPay. Anda telah menerima Tabungan Contoh sebanyak Rp15.000.")!!.let {
+            assertEquals("in", it.type); assertEquals("Tabungan Contoh", it.merchant)
+        }
+        p("id.bni.wondr", "Top-up kamu berhasil!. Top-up sebesar Rp20.000 ke BUDI CONTOH udah berhasil.")!!.let {
+            assertEquals(20000L, it.amount); assertEquals("out", it.type)
+        }
+        val email = listOf(
+            "wondr. Transaksi berhasil!", "Kamu baru aja bayar pakai QRIS dengan detail sebagai berikut:",
+            "Penerima", "TOKO CONTOH", "KOTA CONTOH, 12345, ID", "Sumber dana", "BUDI CONTOH",
+            "Tanggal & waktu transaksi", "Tanggal", "10 Des 2026", "Waktu", "10:21:05 WIB",
+            "Detail pembayaran", "Nominal", "Rp6.600", "Total", "Rp6.600", "Butuh bantuan?",
+        ).joinToString("\n")
+        p("com.google.android.gm", email)!!.let {
+            assertEquals(6600L, it.amount); assertEquals("out", it.type); assertEquals("TOKO CONTOH", it.merchant)
+            assertEquals("2026-12-10T10:21:05+07:00", it.occurredAt)
+        }
+        // Promo ber-nominal bukan transaksi
+        assertTrue(Sources.isPromo("Rencanakan Liburan, Diskon hingga Rp2,6 Juta!"))
+        assertTrue(Sources.isPromo("Check in 7 hari dan klaim paket data Rp1 spesial buat kamu!"))
+        assertNull(p("id.bni.wondr", "Rencanakan Liburan, Diskon hingga Rp2,6 Juta!"))
+    }
 }
