@@ -185,7 +185,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
                 })
                 changed()
             }
-            return ProcessResult(null, false, emptyList())
+            return ProcessResult(null, already, emptyList())
         }
 
         // Teks sama dalam 2 menit = notifikasi yang diperbarui/dikirim ulang. Lebih dari itu = transaksi baru.
@@ -200,6 +200,13 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
             pkg, text, receivedMs.toString(), HANDLED_WINDOW_MS.toString(),
         ) { it.getLong(0) to it.getString(1) }
         if (prior.any { it.second != "failed" }) return ProcessResult(null, true, emptyList())
+        // Satu transaksi bisa datang dua kali: notifikasi app bank DAN email struknya. Nominal & jenis sama dalam 15 menit = sama.
+        val twin = query(
+            "$TX_SELECT WHERE t.amount = ? AND t.type = ? AND t.is_manual = 0 AND ((t.source = 'email') != (? = 'email'))" +
+                " AND ABS(julianday(t.occurred_at) - julianday(?)) * 1440 < 15",
+            parsed.amount.toString(), parsed.type, parsed.parser, parsed.occurredAt, mapper = ::toTx,
+        ).firstOrNull()
+        if (twin != null) return ProcessResult(twin, true, emptyList())
         val ts = now()
         val values = ContentValues().apply {
             put("amount", parsed.amount); put("type", parsed.type); put("merchant", parsed.merchant)

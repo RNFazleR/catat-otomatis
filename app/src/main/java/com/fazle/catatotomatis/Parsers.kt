@@ -72,7 +72,7 @@ object Parsers {
             mo = numeric.groupValues[2].toInt()
             y = numeric.groupValues[3].toIntOrNull() ?: received.year
         } else {
-            val named = Regex("""^(\d{1,2})\s+([a-z]{3})[a-z]*\.?\s*(\d{2,4})?$""", RegexOption.IGNORE_CASE).matchEntire(dateStr.trim())
+            val named = Regex("""^(\d{1,2})[\s-]+([a-z]{3})[a-z]*\.?[\s-]*(\d{2,4})?$""", RegexOption.IGNORE_CASE).matchEntire(dateStr.trim())
                 ?: return fallback
             d = named.groupValues[1].toInt()
             mo = MONTHS[named.groupValues[2].lowercase()] ?: return fallback
@@ -123,6 +123,8 @@ object Parsers {
 
     // ---------------- Parser bawaan ----------------
     private const val A = """(?:Rp\.?|IDR)\s?(?<amount>[\d.,]+)"""
+    /** Tanggal & jam di email struk wondr: "15 Desember 2026" atau "14-Des-2026", lalu "16:49:25 WIB". */
+    private const val WONDR_WHEN = """\nTanggal\n(?<date>\d{1,2}[ -][A-Za-z]{3,9}[ -]\d{4})\nWaktu\n(?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)"""
 
     val BUILTIN: List<SourceParser> = listOf(
         SourceParser(
@@ -209,7 +211,17 @@ object Parsers {
             listOf(
                 // Struk QRIS wondr by BNI: label dan nilainya di baris terpisah.
                 Rule(
-                    r("""bayar pakai QRIS[\s\S]*?\nPenerima\n(?<merchant>[^\n]+)[\s\S]*?\nTanggal\n(?<date>\d{1,2} [A-Za-z]{3,9} \d{4})\nWaktu\n(?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)[\s\S]*?\nTotal\n$A"""),
+                    r("""bayar pakai QRIS[\s\S]*?\nPenerima\n(?<merchant>[^\n]+)[\s\S]*?$WONDR_WHEN[\s\S]*?\nTotal\n$A"""),
+                    "out", lines = true,
+                ),
+                // Top-up e-wallet dari wondr: penerima = nama akun, baris berikutnya "GoPay • 62***".
+                Rule(
+                    r("""top-up e-Wallet[\s\S]*?\nPenerima\n[^\n]+\n(?<merchant>[^\n•]+?)\s*(?:•[^\n]*)?\n[\s\S]*?$WONDR_WHEN[\s\S]*?\nNominal\n$A"""),
+                    "out", lines = true,
+                ),
+                // Bayar Virtual Account dari wondr: "SPinjam-RXXXX/..." -> "SPinjam".
+                Rule(
+                    r("""pembayaran pakai Virtual Account[\s\S]*?\nTujuan\n(?<merchant>[^\n]+?)(?:-R[A-Z0-9]{6,}[^\n]*)?\n[\s\S]*?$WONDR_WHEN[\s\S]*?\nTotal\n$A"""),
                     "out", lines = true,
                 ),
             ),

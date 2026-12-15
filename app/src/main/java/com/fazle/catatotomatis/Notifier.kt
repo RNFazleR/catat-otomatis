@@ -11,6 +11,57 @@ import android.content.pm.PackageManager
 
 object Notifier {
     private const val CH = "budget_alerts"
+    private const val CH_TX = "tx_recorded"
+    private const val ID_PENDING = 7_000_001
+
+    private fun canPost(ctx: Context) =
+        ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun ensureTxChannel(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CH_TX) == null) {
+            nm.createNotificationChannel(NotificationChannel(CH_TX, "Transaksi tercatat", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+    }
+
+    private fun open(ctx: Context, req: Int, extra: Pair<String, String>?): PendingIntent {
+        val i = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        extra?.let { i.putExtra(it.first, it.second) }
+        return PendingIntent.getActivity(ctx, req, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun post(ctx: Context, id: Int, title: String, text: String, pi: PendingIntent) {
+        ensureTxChannel(ctx)
+        val n = Notification.Builder(ctx, CH_TX)
+            .setSmallIcon(android.R.drawable.ic_menu_agenda)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(pi)
+            .setVisibility(Notification.VISIBILITY_PRIVATE) // layar kunci tidak menampilkan isinya
+            .setAutoCancel(true)
+            .build()
+        ctx.getSystemService(NotificationManager::class.java).notify(id, n)
+    }
+
+    /** "Tercatat −Rp20.800 · Indomaret". Tap: buka detail transaksinya. */
+    fun recorded(ctx: Context, tx: Tx) {
+        val prefs = Prefs(ctx)
+        if (!prefs.txNotif || !canPost(ctx)) return
+        val sign = if (tx.type == "in") "+" else "−"
+        val amount = if (prefs.hideAmounts) "Rp•••••" else Calc.rupiah(tx.amount)
+        val where = tx.merchant ?: Sources.label(tx.source)
+        post(ctx, tx.id.toInt(), "Tercatat $sign$amount", "$where · dari ${Sources.label(tx.source)}. Tap untuk ubah kategori.",
+            open(ctx, 100_000 + tx.id.toInt(), MainActivity.EXTRA_TX to tx.id.toString()))
+    }
+
+    /** Notifikasi keuangan terbaca tapi formatnya belum dikenal. Tap: buka "Perlu dicek". */
+    fun needsCheck(ctx: Context, pkg: String) {
+        if (!Prefs(ctx).txNotif || !canPost(ctx)) return
+        val n = Db.get(ctx).failedNotifications().size
+        if (n == 0) return
+        post(ctx, ID_PENDING, "$n transaksi perlu dicek", "Notifikasi dari ${Sources.label(pkg)} terbaca tapi belum bisa dicatat otomatis. Tap untuk mencatat.",
+            open(ctx, 2, MainActivity.EXTRA_TAB to "PENDING"))
+    }
 
     private fun ensureChannel(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -21,7 +72,7 @@ object Notifier {
 
     fun budgetAlert(ctx: Context, alert: Alert) {
         if (!Prefs(ctx).alerts) return
-        if (ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        if (!canPost(ctx)) return
         ensureChannel(ctx)
         val u = alert.usage
         val what = u.categoryName?.let { "Anggaran $it" } ?: "Anggaran bulan ini"

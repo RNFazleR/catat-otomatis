@@ -35,19 +35,34 @@ class NotifListener : NotificationListenerService() {
         if (source != null && source in prefs.disabledSources) return // dimatikan user di Lainnya
         val n = sbn.notification
         val texts = textsOf(n)
-        if (texts.isEmpty()) return
+        if (texts.isEmpty()) { NotifLog.add(this, sbn.packageName, "dilewati: tanpa teks", n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()); return }
         prefs.markRead(sbn.packageName)
         // Waktu kejadian dari app (lebih stabil saat notifikasi diperbarui), fallback waktu tampil.
         val whenMs = n.`when`.takeIf { it > 0 } ?: sbn.postTime
         for (text in texts) {
-            if (source == "email" && !Sources.isReceiptEmail(text)) continue // email biasa & promo diabaikan
+            if (source == "email" && !Sources.isReceiptEmail(text)) continue // email biasa & promo diabaikan (tidak dicatat di log: isinya pribadi)
             try {
                 val parsed = Parsers.parse(sbn.packageName, text, whenMs)
-                val result = Db.get(this).processNotification(sbn.packageName, text, whenMs, parsed) ?: continue
-                if (result.tx != null && !result.duplicate) Log.i(TAG, "Tercatat ${result.tx.type} ${result.tx.amount} dari ${sbn.packageName}")
+                val result = Db.get(this).processNotification(sbn.packageName, text, whenMs, parsed)
+                NotifLog.add(this, sbn.packageName, when {
+                    result == null -> if (Sources.isPromo(text)) "dilewati: promo" else "dilewati: tanpa nominal"
+                    result.duplicate -> "dilewati: duplikat"
+                    result.tx != null -> "tercatat ${result.tx.amount}"
+                    else -> "perlu dicek"
+                }, text)
+                result ?: continue
+                if (!result.duplicate) {
+                    if (result.tx != null) {
+                        Log.i(TAG, "Tercatat ${result.tx.type} ${result.tx.amount} dari ${sbn.packageName}")
+                        Notifier.recorded(this, result.tx)
+                    } else {
+                        Notifier.needsCheck(this, sbn.packageName)
+                    }
+                }
                 for (alert in result.alerts) Notifier.budgetAlert(this, alert)
             } catch (e: Exception) {
                 Log.w(TAG, "Gagal memproses notifikasi dari ${sbn.packageName}", e)
+                NotifLog.add(this, sbn.packageName, "error: ${e.javaClass.simpleName} ${e.message}", text)
             }
         }
     }

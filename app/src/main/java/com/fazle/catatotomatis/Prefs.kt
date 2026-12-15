@@ -12,6 +12,8 @@ class Prefs(ctx: Context) {
     var lock: Boolean get() = bool("lock", false); set(v) = put("lock", v)
     var hideAmounts: Boolean get() = bool("hide", false); set(v) = put("hide", v)
     var alerts: Boolean get() = bool("alerts", true); set(v) = put("alerts", v)
+    /** Kabari setiap transaksi tercatat otomatis atau masuk "Perlu dicek". */
+    var txNotif: Boolean get() = bool("tx_notif", true); set(v) = put("tx_notif", v)
     var setupSeen: Boolean get() = bool("setup_seen", false); set(v) = put("setup_seen", v)
 
     /** Nama parser (mis. "dana") yang notifikasinya tidak dibaca. */

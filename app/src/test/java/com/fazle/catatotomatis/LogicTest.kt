@@ -205,4 +205,27 @@ class LogicTest {
         assertTrue(Sources.isPromo("Check in 7 hari dan klaim paket data Rp1 spesial buat kamu!"))
         assertNull(p("id.bni.wondr", "Rencanakan Liburan, Diskon hingga Rp2,6 Juta!"))
     }
+
+    @Test
+    fun strukEmailWondrTopUpDanVirtualAccount() {
+        fun p(lines: List<String>) = Parsers.parse("com.google.android.gm", lines.joinToString("\n"), 1796551200000L, wib)
+        p(listOf(
+            "wondr. Top-up berhasil!", "Kamu baru aja top-up e-Wallet dengan detail sebagai berikut:",
+            "Penerima", "BUDI CONTOH", "GoPay • 62*******0000", "Sumber dana", "BUDI CONTOH",
+            "Tanggal & waktu top-up", "Tanggal", "15 Desember 2026", "Waktu", "16:49:25 WIB",
+            "Detail top-up", "Nominal", "Rp62.000", "Biaya transaksi", "Rp1.000", "Total", "Rp63.000",
+        ))!!.let {
+            assertEquals(62000L, it.amount); assertEquals("out", it.type); assertEquals("GoPay", it.merchant)
+            assertEquals("2026-12-15T16:49:25+07:00", it.occurredAt)
+        }
+        p(listOf(
+            "wondr. Transaksi berhasil!", "Kamu baru aja melakukan pembayaran pakai Virtual Account dengan detail sebagai berikut:",
+            "Tujuan", "PinjamContoh-RXXXXXXXXXXXX/cXXXXt", "1234567890", "Sumber dana", "BUDI CONTOH",
+            "Tanggal & waktu transaksi", "Tanggal", "14-Des-2026", "Waktu", "10:05 WIB",
+            "Detail transaksi", "Nominal", "Rp150.000", "Biaya admin", "Rp0", "Total", "Rp150.000",
+        ))!!.let {
+            assertEquals(150000L, it.amount); assertEquals("PinjamContoh", it.merchant)
+            assertEquals("2026-12-14T10:05:00+07:00", it.occurredAt)
+        }
+    }
 }

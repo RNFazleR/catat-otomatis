@@ -192,7 +192,8 @@ fun MainActivity.moreScreen(): View {
         switchRow(this, "Sembunyikan nominal", "Beranda dibuka dengan angka tertutup", prefs.hideAmounts, false) { v ->
             prefs.hideAmounts = v; hidden = v
         }
-        switchRow(this, "Pengingat anggaran", "Kabari saat terpakai 80% dan 100%", prefs.alerts, true) { v -> prefs.alerts = v }
+        switchRow(this, "Pengingat anggaran", "Kabari saat terpakai 80% dan 100%", prefs.alerts, false) { v -> prefs.alerts = v }
+        switchRow(this, "Kabari transaksi tercatat", "Notifikasi setiap transaksi tercatat otomatis atau perlu dicek", prefs.txNotif, true) { v -> prefs.txNotif = v }
     })
 
     section("Notifikasi")

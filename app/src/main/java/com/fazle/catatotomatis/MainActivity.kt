@@ -99,13 +99,24 @@ class MainActivity : Activity() {
         handleIntent(intent)
     }
 
-    /** Dibuka dari notifikasi pengingat: langsung ke tab Aset (hutang). */
+    /** Dibuka dari notifikasi: pengingat → tab Aset (hutang), transaksi → detailnya, "perlu dicek" → antreannya. */
     private fun handleIntent(i: android.content.Intent?) {
-        if (i?.getStringExtra(EXTRA_TAB) == "ASSET") {
-            stack.removeAll { it != Sub.Setup }
-            tab = Tab.ASSET
-            assetTab = "hutang"
+        i ?: return
+        val txId = i.getStringExtra(EXTRA_TX)?.toLongOrNull()
+        when {
+            i.getStringExtra(EXTRA_TAB) == "ASSET" -> {
+                stack.removeAll { it != Sub.Setup }
+                tab = Tab.ASSET
+                assetTab = "hutang"
+            }
+            i.getStringExtra(EXTRA_TAB) == "PENDING" -> {
+                stack.clear(); tab = Tab.HOME; stack.add(Sub.Pending)
+            }
+            txId != null && db.transaction(txId) != null -> {
+                stack.clear(); tab = Tab.HOME; stack.add(Sub.Detail(txId))
+            }
         }
+        i.removeExtra(EXTRA_TAB); i.removeExtra(EXTRA_TX) // jangan diulang saat layar diputar
     }
 
     override fun onStart() {
@@ -443,5 +454,6 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_TAB = "tab"
+        const val EXTRA_TX = "tx"
     }
 }
