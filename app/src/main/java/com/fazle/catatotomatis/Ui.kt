@@ -20,6 +20,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAccessor
+import java.util.Locale
 
 /** Warna dari desain (Claude Design: CatatOtomatis — Desain UI). */
 object C {
@@ -81,6 +84,11 @@ fun Context.round(color: Int, radiusDp: Number, strokeColor: Int = 0, strokeDp: 
 
 fun Context.ripple(content: Drawable?, radiusDp: Number, light: Boolean = false): RippleDrawable =
     RippleDrawable(ColorStateList.valueOf(if (light) 0x33FFFFFF else 0x1A10201B), content, round(0xFF000000.toInt(), radiusDp))
+
+private val LOCALE_ID = Locale("in", "ID")
+
+/** Tanggal/bulan dalam bahasa Indonesia, mis. "EEEE, d MMM" -> "Jumat, 25 Des". */
+fun TemporalAccessor.fmt(pattern: String): String = DateTimeFormatter.ofPattern(pattern, LOCALE_ID).format(this)
 
 fun <T : View> T.onTap(radiusDp: Number = 12, light: Boolean = false, action: () -> Unit): T {
     background = context.ripple(background, radiusDp, light)
@@ -220,18 +228,24 @@ fun Context.switchView(on: Boolean, desc: String, onChange: (Boolean) -> Unit): 
     lp(WRAP, dp(44))
 }
 
+/** Kolom isian satu baris. */
+fun Context.input(hint: String, value: String = ""): EditText = EditText(this).apply {
+    setText(value)
+    this.hint = hint
+    contentDescription = hint
+    textSize = 15f
+    typeface = font(400)
+    setTextColor(C.INK)
+    setHintTextColor(C.MUTED)
+    background = round(C.SURFACE, 14, C.FIELD, 1)
+    pad(14, 0)
+    isSingleLine = true
+}
+
 /** Kolom isian dengan label terlihat. */
 fun Context.field(label: String, value: String = "", hint: String = "", numeric: Boolean = false): Pair<LinearLayout, EditText> {
-    val edit = EditText(this).apply {
-        setText(value)
-        this.hint = hint
-        textSize = 15f
-        typeface = font(400)
-        setTextColor(C.INK)
-        setHintTextColor(C.MUTED)
-        background = round(C.SURFACE, 14, C.FIELD, 1)
-        pad(14, 0)
-        isSingleLine = true
+    val edit = input(hint, value).apply {
+        contentDescription = label
         inputType = if (numeric) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         lp(MATCH, dp(48))
     }
@@ -239,7 +253,6 @@ fun Context.field(label: String, value: String = "", hint: String = "", numeric:
         addView(text(label, 13f, 600))
         addView(edit)
     }
-    edit.contentDescription = label
     return box to edit
 }
 

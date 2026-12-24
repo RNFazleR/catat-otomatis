@@ -57,19 +57,10 @@ data class BudgetUsage(
 data class Alert(val threshold: Int, val usage: BudgetUsage)
 
 data class CategoryTotal(val categoryId: Long?, val name: String?, val total: Long, val previous: Long) {
-    val diff get() = total - previous
     val diffPercent get() = Calc.diffPercent(total, previous)
 }
 
-data class Daily(val date: String, val totalIn: Long, val totalOut: Long, val count: Int, val largestOut: Tx?)
-
-data class Monthly(
-    val month: String,
-    val totalIn: Long,
-    val totalOut: Long,
-    val previousTotalOut: Long,
-    val categories: List<CategoryTotal>,
-)
+data class Monthly(val totalIn: Long, val totalOut: Long, val categories: List<CategoryTotal>)
 
 /** merged = kabar kedua yang melengkapi transaksi lama (tx = hasilnya). */
 data class ProcessResult(val tx: Tx?, val duplicate: Boolean, val alerts: List<Alert>, val merged: Boolean = false)
@@ -380,9 +371,6 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
     }
 
     // ---------------- Transaksi ----------------
-    fun transactions(month: String, limit: Int = 200): List<Tx> =
-        query("$TX_SELECT WHERE substr(t.occurred_at, 1, 7) = ? ORDER BY t.occurred_at DESC, t.id DESC LIMIT $limit", month, mapper = ::toTx)
-
     fun transaction(id: Long): Tx? = query("$TX_SELECT WHERE t.id = ?", id.toString(), mapper = ::toTx).firstOrNull()
 
     /** Ubah transaksi. Kategori berubah -> aturan learned untuk merchant yang sama. categoryId null = tidak diubah (pinjaman/pindah uang). */
@@ -485,16 +473,6 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
     }
 
     // ---------------- Ringkasan ----------------
-    fun daily(date: String): Daily {
-        val (tin, tout, count) = query(
-            """SELECT COALESCE(SUM(CASE WHEN type='in' THEN amount END),0), COALESCE(SUM(CASE WHEN type='out' THEN amount END),0), COUNT(*)
-            FROM transactions WHERE transfer = 0 AND substr(occurred_at, 1, 10) = ?""",
-            date,
-        ) { Triple(it.getLong(0), it.getLong(1), it.getInt(2)) }.first()
-        val largest = query("$TX_SELECT WHERE t.type = 'out' AND t.transfer = 0 AND substr(t.occurred_at, 1, 10) = ? ORDER BY t.amount DESC, t.id LIMIT 1", date, mapper = ::toTx).firstOrNull()
-        return Daily(date, tin, tout, count, largest)
-    }
-
     private fun categoryTotals(month: String): List<Triple<Long?, String?, Long>> =
         query(
             """SELECT t.category_id, c.name, SUM(t.amount) FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
@@ -503,20 +481,16 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         ) { Triple(if (it.isNull(0)) null else it.getLong(0), it.getString(1), it.getLong(2)) }
 
     fun monthly(month: String): Monthly {
-        val prevMonth = Calc.previousMonth(month)
-        val totals = { m: String ->
-            query("SELECT COALESCE(SUM(CASE WHEN type='in' THEN amount END),0), COALESCE(SUM(CASE WHEN type='out' THEN amount END),0) FROM transactions WHERE transfer = 0 AND substr(occurred_at,1,7) = ?", m) {
-                it.getLong(0) to it.getLong(1)
-            }.first()
-        }
+        val (tin, tout) = query(
+            "SELECT COALESCE(SUM(CASE WHEN type='in' THEN amount END),0), COALESCE(SUM(CASE WHEN type='out' THEN amount END),0) FROM transactions WHERE transfer = 0 AND substr(occurred_at,1,7) = ?", month,
+        ) { it.getLong(0) to it.getLong(1) }.first()
         val cur = categoryTotals(month)
-        val prev = categoryTotals(prevMonth)
+        val prev = categoryTotals(Calc.previousMonth(month))
         val names = (cur + prev).associate { it.first to it.second }
         val cats = names.map { (id, name) ->
             CategoryTotal(id, name, cur.firstOrNull { it.first == id }?.third ?: 0, prev.firstOrNull { it.first == id }?.third ?: 0)
         }.sortedWith(compareByDescending<CategoryTotal> { it.total }.thenBy { it.previous })
-        val (tin, tout) = totals(month)
-        return Monthly(month, tin, tout, totals(prevMonth).second, cats)
+        return Monthly(tin, tout, cats)
     }
 
     // ---------------- Ekspor ----------------
@@ -581,7 +555,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
     fun addPayment(debtId: Long, amount: Long, recordTx: Boolean): Long {
         val d = debt(debtId) ?: error("pinjaman tidak ada")
         val txId = if (recordTx) addManual(
-            amount, if (d.isHutang) "out" else "in", if (d.isHutang) "Bayar hutang ke ${d.person}" else "Terima cicilan dari ${d.person}",
+            amount, if (d.isHutang) "out" else "in", if (d.isHutang) "Bayar utang ke ${d.person}" else "Terima cicilan dari ${d.person}",
             null, System.currentTimeMillis(), null, transfer = Tx.LOAN,
         ).first.id else null
         val id = writableDatabase.insertOrThrow("debt_payments", null, ContentValues().apply {

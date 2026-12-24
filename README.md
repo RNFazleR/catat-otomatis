@@ -14,22 +14,22 @@ Kotlin murni tanpa AndroidX, UI dibuat programmatic (pola sama dengan StudyLock)
 - `Prefs.kt`: pengaturan (kunci sidik jari, sembunyikan nominal, pengingat, app yang tidak dibaca).
 - `Ui.kt`: warna, komponen, dan ikon (vektor di `res/drawable`) sesuai desain di Claude Design.
 - `MainActivity.kt`: navigasi tab + layar turunan, snackbar "Batalkan", geser kiri/kanan ganti bulan, kunci sidik jari.
-- Layar: `HomeScreens.kt` (Beranda, Transaksi), `BudgetMoreScreens.kt` (Anggaran, Lainnya), `SubScreens.kt` (Perlu dicek, Kalender, Detail, Izin), `AddSheet.kt` (Tambah dengan keypad kalkulator).
-- `AssetScreens.kt` (tab Aset, detail hutang/aset, lembar tambah), `Wealth.kt` (hitungan kekayaan bersih, diuji), `Reminders.kt` (pengingat jatuh tempo & perbarui aset, sekitar jam 09.00).
+- Layar: `HomeScreens.kt` (Beranda, Transaksi), `BudgetMoreScreens.kt` (Anggaran, Pengaturan), `SubScreens.kt` (Perlu dicek, Kalender, Detail, Izin), `AddSheet.kt` (Tambah dengan keypad kalkulator).
+- `AssetScreens.kt` (tab Aset, detail utang/aset, lembar tambah), `Wealth.kt` (hitungan kekayaan bersih, diuji), `Reminders.kt` (pengingat jatuh tempo & perbarui aset, sekitar jam 09.00).
 
 ## Fitur
 - Beranda: sisa anggaran + jatah aman per hari, ringkasan keluar/masuk/selisih, per kategori vs bulan lalu, mata untuk menutup nominal.
 - Perlu dicek: notifikasi ber-"Rp" yang formatnya belum dikenali. Bisa dicentang beberapa lalu dicatat sekaligus, diabaikan (bisa dibatalkan), atau "jangan baca app ini lagi".
 - Kalender: pengeluaran per tanggal, oranye kalau lewat jatah harian.
-- Tambah: keypad dengan + dan −, saran merchant yang sering dipakai, pilih tanggal.
-- Aset: kekayaan bersih = aset + piutang − hutang, grafik 6 bulan. Nilai aset diisi sendiri (tanpa internet); yang tidak diperbarui >30 hari diberi tanda.
+- Tambah: keypad dengan + dan −, saran toko yang sering dipakai, pilih tanggal.
+- Aset: kekayaan bersih = aset + piutang − utang, grafik 6 bulan. Nilai aset diisi sendiri (tanpa internet); yang tidak diperbarui >30 hari diberi tanda.
 - Uangku ada di mana: saldo tiap bank, e-wallet, dan tunai. Saldo awal diisi sekali, lalu ikut berubah tiap ada transaksi; bisa dicocokkan kapan saja.
 - Pindah uang: top-up, tarik tunai, dan transfer antar rekening sendiri tidak dihitung sebagai pengeluaran/pemasukan. Kabar dari app bank, email bank, dan app e-wallet disatukan jadi satu perpindahan; biaya top-up (dari email wondr) tetap jadi pengeluaran. Jenisnya bisa diubah di detail transaksi.
-- Hutang & piutang: jatuh tempo + pengingat H-1, catat cicilan, tandai lunas. Uang pinjaman bisa dicatat di Transaksi sebagai "Pinjaman", tapi tidak dihitung ke anggaran dan ringkasan.
+- Utang & piutang: jatuh tempo + pengingat H-1, catat cicilan, tandai lunas. Uang pinjaman bisa dicatat di Transaksi sebagai "Pinjaman", tapi tidak dihitung ke anggaran dan ringkasan.
 - Email: notifikasi Gmail/Outlook/Samsung Email yang tampak seperti struk (ada Rp, bukan promo) masuk ke "Perlu dicek". Tidak pernah dicatat otomatis, dan hanya subjek + cuplikan yang terbaca.
-- Status pembacaan (Lainnya): kapan notifikasi keuangan terakhir terbaca. Kalau layanan dimatikan penghemat baterai, app mencoba menyambung ulang dan menampilkan peringatan di Beranda.
+- Status pembacaan (Pengaturan): kapan notifikasi keuangan terakhir terbaca. Kalau layanan dimatikan penghemat baterai, app mencoba menyambung ulang dan menampilkan peringatan di Beranda.
 - Nominal dikenali dalam bentuk "Rp", "Rp." dan "IDR". Teks sama dari app yang sama dianggap duplikat hanya bila muncul dalam 2 menit.
-- Lainnya: kunci sidik jari/PIN, sembunyikan nominal, matikan pengingat, pilih app yang dibaca, hapus aturan merchant hasil koreksi, ekspor CSV.
+- Pengaturan: kunci sidik jari/PIN, sembunyikan nominal, matikan pengingat, pilih app yang dibaca, hapus kategori per toko hasil koreksi, ekspor CSV.
 
 ## Build & install
 ```

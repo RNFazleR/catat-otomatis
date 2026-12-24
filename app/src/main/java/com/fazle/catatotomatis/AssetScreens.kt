@@ -1,6 +1,5 @@
 package com.fazle.catatotomatis
 
-import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.Dialog
 import android.content.res.ColorStateList
@@ -10,12 +9,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.time.LocalDate
+import java.time.YearMonth
 
 // ===================================================================== gaya & util
 
@@ -23,10 +22,10 @@ data class AssetKind(val id: String, val ini: String, val label: String, val bg:
 
 object AssetKinds {
     val ALL = listOf(
-        AssetKind("tabungan", "Tb", "Tabungan", 0xFFE0ECFB.toInt(), 0xFF1D4F91.toInt(), "Mis. Tabungan BCA", "Isi saldo yang terlihat di app bank."),
-        AssetKind("ewallet", "EW", "E-wallet", 0xFFECE6FA.toInt(), 0xFF5B3BA6.toInt(), "Mis. GoPay", "Isi saldo yang terlihat di app e-wallet."),
+        AssetKind("tabungan", "Tb", "Tabungan", 0xFFE0ECFB.toInt(), 0xFF1D4F91.toInt(), "Mis. Tabungan BCA", "Tulis saldo yang terlihat di app bank."),
+        AssetKind("ewallet", "EW", "E-wallet", 0xFFECE6FA.toInt(), 0xFF5B3BA6.toInt(), "Mis. GoPay", "Tulis saldo yang terlihat di app e-wallet."),
         AssetKind("tunai", "Tn", "Tunai", C.PRIMARY_SOFT, C.PRIMARY_DARK, "Mis. Uang di dompet", "Isi uang tunai yang kamu pegang. Berubah saat kamu mencatat tarik tunai atau belanja tunai."),
-        AssetKind("reksa", "RD", "Reksa dana", C.PRIMARY_SOFT, C.PRIMARY_DARK, "Mis. Reksa dana pasar uang", "Isi nilai portofolio di app investasimu, bukan modal awal, supaya untung-ruginya kelihatan."),
+        AssetKind("reksa", "RD", "Reksa dana", C.PRIMARY_SOFT, C.PRIMARY_DARK, "Mis. Reksa dana pasar uang", "Isi nilai portofolio di app investasimu, bukan modal awal, supaya untung-ruginya terlihat."),
         AssetKind("saham", "Sh", "Saham", 0xFFFDEBD8.toInt(), 0xFF9A4A08.toInt(), "Mis. Portofolio saham", "Isi total nilai portofolio hari ini dari app sekuritas."),
         AssetKind("emas", "Em", "Emas", 0xFFFBF1C9.toInt(), 0xFF7A5A00.toInt(), "Mis. Emas 3 gram", "Isi nilai jual kembali per hari ini, bukan harga beli."),
         AssetKind("kripto", "Kr", "Kripto", 0xFFE0ECFB.toInt(), 0xFF1D4F91.toInt(), "Mis. Dompet kripto", "Isi nilai dalam rupiah dari app exchange. Harganya cepat berubah, perbarui lebih sering."),
@@ -53,12 +52,7 @@ fun personStyle(name: String): CatStyle {
     return CatStyle(ini, bg, fg)
 }
 
-private val MONTHS_SHORT = listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
-
-fun shortDate(iso: String, withYear: Boolean = true): String {
-    val d = LocalDate.parse(iso)
-    return "${d.dayOfMonth} ${MONTHS_SHORT[d.monthValue - 1]}" + if (withYear) " ${d.year}" else ""
-}
+fun shortDate(iso: String, withYear: Boolean = true): String = LocalDate.parse(iso).fmt(if (withYear) "d MMM yyyy" else "d MMM")
 
 fun MainActivity.moneyShort(v: Long): String = if (hidden) "Rp•••" else "Rp" + Calc.compact(v)
 
@@ -67,7 +61,7 @@ fun dueLabel(d: Debt, today: LocalDate): Triple<String, Int, Int> {
     if (d.settled) return Triple("Lunas", C.PRIMARY_DARK, C.PRIMARY_SOFT)
     val days = Wealth.daysToDue(d, today) ?: return Triple("Tanpa tenggat", C.MUTED2, C.CHIP_BG)
     return when {
-        days < 0 -> Triple("Lewat ${-days} hari", C.DANGER, C.DANGER_SOFT)
+        days < 0 -> Triple("Telat ${-days} hari", C.DANGER, C.DANGER_SOFT)
         days == 0L -> Triple("Hari ini", C.DANGER, C.DANGER_SOFT)
         days <= 7 -> Triple("$days hari lagi", C.WARN_FG, C.WARN_BG)
         else -> Triple(shortDate(d.dueDate!!, withYear = false), C.MUTED2, C.CHIP_BG)
@@ -91,7 +85,7 @@ private fun MainActivity.checkRow(label: String, sub: String, checked: Boolean):
     return row to cb
 }
 
-private fun MainActivity.bottomSheet(content: LinearLayout): Dialog {
+fun MainActivity.bottomSheet(content: LinearLayout): Dialog {
     val dialog = Dialog(this)
     content.background = round(C.BG, 24).apply {
         val r = dp(24).toFloat()
@@ -116,6 +110,23 @@ private fun MainActivity.sheetHeader(title: String, dialog: Dialog): View = vbox
     })
 }
 
+/** Grafik batang per bulan; batang terakhir diberi warna `last`. floor = nilai yang tingginya paling rendah. */
+private fun MainActivity.monthBars(
+    desc: String, data: List<Pair<YearMonth, Long>>, floor: Long, heightDp: Int, baseDp: Int, spanDp: Int, last: Int, other: Int, label: Int,
+): View = hbox(8, Gravity.BOTTOM) {
+    contentDescription = desc
+    val maxV = data.maxOf { it.second }.coerceAtLeast(1)
+    val minV = floor.coerceAtMost(maxV - 1)
+    data.forEachIndexed { i, (ym, v) ->
+        val h = baseDp + ((v - minV).toFloat() / (maxV - minV) * spanDp).toInt().coerceAtLeast(0)
+        addView(vbox(4) {
+            gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+            addView(View(context).apply { background = round(if (i == data.lastIndex) last else other, 6) }.lp(MATCH, dp(h)))
+            addView(text(ym.fmt("MMM"), 11f, 400, label).apply { gravity = Gravity.CENTER })
+        }.lp(0, MATCH, 1f))
+    }
+}.lp(MATCH, dp(heightDp))
+
 // ===================================================================== tab Aset
 
 fun MainActivity.assetScreen(): View {
@@ -128,7 +139,7 @@ fun MainActivity.assetScreen(): View {
 
     col.addView(vbox(2) {
         addView(text("Per ${shortDate(today.toString())}", 13f, 500, C.MUTED))
-        addView(text("Aset & hutang", 22f, 800))
+        addView(text("Aset & utang", 22f, 800))
     })
 
     // kekayaan bersih
@@ -145,24 +156,13 @@ fun MainActivity.assetScreen(): View {
                 })
             }
         })
-        addView(text(money(snap.net, if (snap.net < 0) "−" else ""), 34f, 800, if (snap.net < 0) C.CORAL else C.SURFACE))
+        addView(text(money(snap.net), 34f, 800, if (snap.net < 0) C.CORAL else C.SURFACE))
         // grafik 6 bulan (disembunyikan selama belum ada data)
         if (assets.isNotEmpty() || debts.isNotEmpty()) {
-        val maxV = history.maxOf { it.second }.coerceAtLeast(1)
-        val minV = history.minOf { it.second }.coerceAtMost(maxV - 1)
-        addView(hbox(8, Gravity.BOTTOM) {
-            contentDescription = "Kekayaan bersih 6 bulan terakhir: " + history.joinToString(", ") { "${MONTHS_SHORT[it.first.monthValue - 1]} ${Calc.compact(it.second.coerceAtLeast(0))}" }
-            history.forEachIndexed { i, (ym, v) ->
-                val h = 8 + ((v - minV).toFloat() / (maxV - minV).coerceAtLeast(1) * 34).toInt().coerceAtLeast(0)
-                addView(vbox(4) {
-                    gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
-                    addView(View(context).apply { background = round(if (i == history.lastIndex) C.MINT else 0x597FE0B8, 6) }.lp(MATCH, dp(h)))
-                    addView(text(MONTHS_SHORT[ym.monthValue - 1], 11f, 400, C.HERO_TEXT).apply { gravity = Gravity.CENTER })
-                }.lp(0, MATCH, 1f))
-            }
-        }.lp(MATCH, dp(64)))
+            val desc = "Kekayaan bersih 6 bulan terakhir: " + history.joinToString(", ") { (ym, v) -> "${ym.fmt("MMM")} ${Calc.compact(v.coerceAtLeast(0))}" }
+            addView(monthBars(desc, history, history.minOf { it.second }, 64, 8, 34, C.MINT, 0x597FE0B8, C.HERO_TEXT))
         }
-        addView(text("Aset ${moneyShort(snap.assets)} + piutang ${moneyShort(snap.piutang)} − hutang ${moneyShort(snap.hutang)}", 13f, 400, C.HERO_TEXT))
+        addView(text("Aset ${moneyShort(snap.assets)} + piutang ${moneyShort(snap.piutang)} − utang ${moneyShort(snap.hutang)}", 13f, 400, C.HERO_TEXT))
     })
 
     col.addView(hbox(8) {
@@ -172,7 +172,7 @@ fun MainActivity.assetScreen(): View {
             addView(text(value, 14f, 700, color, lines = 1))
         }.lp(0, WRAP, 1f)
         addView(tile("Aset", moneyShort(snap.assets), C.INK))
-        addView(tile("Hutangku", moneyShort(snap.hutang), C.DANGER))
+        addView(tile("Utangku", moneyShort(snap.hutang), C.DANGER))
         addView(tile("Piutang", moneyShort(snap.piutang), C.PRIMARY))
     })
 
@@ -180,7 +180,7 @@ fun MainActivity.assetScreen(): View {
     col.addView(hbox(0) {
         background = round(0xFFE6EBE9.toInt(), 14)
         pad(4)
-        for ((id, label) in listOf("aset" to "Aset", "hutang" to "Hutang & piutang")) {
+        for ((id, label) in listOf("aset" to "Aset", "hutang" to "Utang & piutang")) {
             val on = assetTab == id
             addView(text(label, 14f, 700, if (on) C.INK else C.MUTED2).apply {
                 gravity = Gravity.CENTER
@@ -195,7 +195,7 @@ fun MainActivity.assetScreen(): View {
     if (assetTab == "aset") {
         val unfilled = unfilledAccounts(assets)
         if (assets.isEmpty() && unfilled.isEmpty()) {
-            col.addView(emptyCard("Belum ada aset", "Catat tabungan, e-wallet, reksa dana, emas, atau lainnya supaya kekayaan bersihmu kelihatan."))
+            col.addView(emptyCard("Belum ada aset", "Catat tabungan, e-wallet, reksa dana, emas, atau lainnya supaya kekayaan bersihmu terlihat."))
         } else {
             fun list(items: List<Asset>, empty: List<String> = emptyList()) = col.addView(vbox {
                 background = round(C.SURFACE, 20)
@@ -213,12 +213,12 @@ fun MainActivity.assetScreen(): View {
                         addView(badge(a.account?.let { Sources.initials(it) } ?: k.ini, k.bg, k.fg, 40, 12))
                         addView(vbox(2) {
                             addView(text(a.name, 14f, 600, lines = 1))
-                            val sub = if (stale) "Perlu diperbarui · $ago" else if (a.account != null) "Ikut transaksi · dicek $ago" else "${k.label} · $ago" + if (!a.include) " · tidak dihitung" else ""
+                            val sub = if (stale) "Perlu diperbarui · $ago" else if (a.account != null) "Ikut transaksi · dicocokkan $ago" else "${k.label} · $ago" + if (!a.include) " · tidak dihitung" else ""
                             addView(text(sub, 12f, 400, if (stale) C.AMBER else C.MUTED, lines = 1))
                         }.lp(0, WRAP, 1f))
                         addView(vbox(2) {
                             gravity = Gravity.END
-                            addView(text(money(a.value, if (a.value < 0) "−" else ""), 14f, 700, if (a.value < 0) C.DANGER else C.INK).apply { gravity = Gravity.END; isSingleLine = true }.lp(WRAP, WRAP, gravity = Gravity.END))
+                            addView(text(money(a.value), 14f, 700, if (a.value < 0) C.DANGER else C.INK).apply { gravity = Gravity.END; isSingleLine = true }.lp(WRAP, WRAP, gravity = Gravity.END))
                             if (change != null && change != 0L) {
                                 addView(text((if (change > 0) "+" else "−") + money(kotlin.math.abs(change)), 12f, 500, if (change > 0) C.PRIMARY else C.DANGER).apply { gravity = Gravity.END; isSingleLine = true }.lp(WRAP, WRAP, gravity = Gravity.END))
                             }
@@ -231,18 +231,18 @@ fun MainActivity.assetScreen(): View {
             fun title(label: String, items: List<Asset>) = col.addView(hbox {
                 pad(4, 0)
                 addView(text(label, 13f, 600, C.MUTED).lp(0, WRAP, 1f))
-                items.sumOf { it.value }.let { addView(text(money(it, if (it < 0) "−" else ""), 13f, 700)) }
+                items.sumOf { it.value }.let { addView(text(money(it), 13f, 700)) }
             })
             val (cash, other) = assets.partition { it.isMoney }
             if (cash.isNotEmpty() || unfilled.isNotEmpty()) { title("Uangku ada di mana", cash); list(cash, unfilled) }
             if (other.isNotEmpty()) { title("Investasi & lainnya", other); list(other) }
-            col.addView(text("Bank dan e-wallet ikut berubah tiap ada transaksi. Aset lain diisi sendiri; yang lama tidak diperbarui diberi tanda.", 12f, 400, C.MUTED).apply { gravity = Gravity.CENTER })
+            col.addView(text("Bank dan e-wallet ikut berubah tiap ada transaksi. Isi sendiri nilai aset lain. Aset yang tidak diperbarui lebih dari 30 hari diberi tanda.", 12f, 400, C.MUTED).apply { gravity = Gravity.CENTER })
         }
     } else {
         val open = debts.filter { !it.settled }
         val done = debts.filter { it.settled }
         if (debts.isEmpty()) {
-            col.addView(emptyCard("Belum ada hutang atau piutang", "Catat pinjaman ke teman atau cicilan supaya ada pengingat saat jatuh tempo."))
+            col.addView(emptyCard("Belum ada utang atau piutang", "Catat pinjaman ke teman atau cicilan supaya ada pengingat saat jatuh tempo."))
         }
         fun group(title: String, items: List<Debt>, totalColor: Int) {
             if (items.isEmpty()) return
@@ -259,8 +259,8 @@ fun MainActivity.assetScreen(): View {
                 })
             })
         }
-        group("Aku berhutang", open.filter { it.isHutang }, C.DANGER)
-        group("Orang berhutang ke aku", open.filter { !it.isHutang }, C.PRIMARY)
+        group("Aku berutang", open.filter { it.isHutang }, C.DANGER)
+        group("Orang berutang ke aku", open.filter { !it.isHutang }, C.PRIMARY)
         group("Sudah lunas", done, C.MUTED)
         if (debts.isNotEmpty()) col.addView(text("Pinjam-meminjam tidak dihitung ke anggaran belanja.", 12f, 400, C.MUTED).apply { gravity = Gravity.CENTER })
     }
@@ -304,7 +304,7 @@ fun MainActivity.debtDetailScreen(id: Long): View {
     val d = db.debt(id) ?: return vbox { addView(subHeader("Pinjaman")); addView(text("Data tidak ditemukan.", 14f, 400, C.MUTED).apply { pad(20) }) }
     val today = LocalDate.now()
     val st = personStyle(d.person)
-    val title = if (d.isHutang) "Hutang ke ${d.person}" else "Piutang: ${d.person}"
+    val title = if (d.isHutang) "Utang ke ${d.person}" else "Piutang: ${d.person}"
     val col = vbox(14) { pad(20, 6, 20, 24) }
 
     col.addView(vbox(12) {
@@ -330,7 +330,7 @@ fun MainActivity.debtDetailScreen(id: Long): View {
                 addView(text(label, 12f, 400, labelFg))
                 addView(text(value, 14f, 700, fg, lines = 1))
             }.lp(0, WRAP, 1f)
-            addView(tile("Dipinjam", shortDate(d.startDate), C.BG, C.INK, C.MUTED))
+            addView(tile("Tanggal pinjam", shortDate(d.startDate), C.BG, C.INK, C.MUTED))
             val dueText = d.dueDate?.let {
                 val days = Wealth.daysToDue(d, today) ?: 0
                 when { d.settled -> "Selesai"; days > 7 -> shortDate(it); else -> "${shortDate(it, false)} · $due" }
@@ -342,7 +342,7 @@ fun MainActivity.debtDetailScreen(id: Long): View {
                 minimumHeight = dp(48)
                 addView(vbox(2) {
                     addView(text("Ingatkan aku", 14f, 600))
-                    addView(text("H-1 dan di hari jatuh tempo", 12f, 400, C.MUTED))
+                    addView(text("Sehari sebelum dan pada hari jatuh tempo", 12f, 400, C.MUTED))
                 }.lp(0, WRAP, 1f))
                 addView(switchView(d.remind, "Ingatkan jatuh tempo") { v -> db.setDebtRemind(d.id, v) })
             })
@@ -356,14 +356,14 @@ fun MainActivity.debtDetailScreen(id: Long): View {
         val pid = db.addPayment(d.id, amt, record)
         payOpen = false
         val lunas = amt >= d.remaining
-        snack(if (lunas) "${if (d.isHutang) "Hutang ke" else "Piutang"} ${d.person} lunas" else "Pembayaran ${money(amt)} dicatat") { db.deletePayment(pid) }
+        snack(if (lunas) "${if (d.isHutang) "Utang ke" else "Piutang"} ${d.person} lunas" else "Pembayaran ${money(amt)} dicatat") { db.deletePayment(pid) }
     }
 
     if (!d.settled) {
         if (payOpen) {
             val (amountBox, amountField) = field("Nominal (Rp)", "", numeric = true)
             val (recRow, recCb) = checkRow("Catat juga di Transaksi",
-                "Masuk sebagai \"${if (d.isHutang) "Bayar hutang" else "Terima cicilan"}\", tidak memakai anggaran belanja.", true)
+                "Masuk sebagai \"${if (d.isHutang) "Bayar utang" else "Terima cicilan"}\", tidak memakai anggaran belanja.", true)
             col.addView(vbox(12) {
                 background = round(C.SURFACE, 22, C.PRIMARY, 2); pad(16)
                 addView(text(if (d.isHutang) "Catat pembayaran" else "Catat uang kembali", 16f, 700))
@@ -390,10 +390,7 @@ fun MainActivity.debtDetailScreen(id: Long): View {
             col.addView(hbox(10) {
                 addView(button(if (d.isHutang) "Catat pembayaran" else "Catat uang kembali", Btn.PRIMARY, heightDp = 50) { payOpen = true; render() }.lp(0, dp(50), 1f))
                 addView(button("Tandai lunas", Btn.SECONDARY, heightDp = 50) {
-                    AlertDialog.Builder(this@debtDetailScreen)
-                        .setMessage("Tandai lunas? Sisa ${money(d.remaining)} dicatat sebagai pembayaran hari ini.")
-                        .setPositiveButton("Tandai lunas") { _, _ -> pay(d.remaining, true) }
-                        .setNegativeButton("Batal", null).show()
+                    confirm("Tandai lunas? Sisa ${money(d.remaining)} dicatat sebagai pembayaran hari ini.", "Tandai lunas") { pay(d.remaining, true) }
                 }.lp(WRAP, dp(50)))
             })
         }
@@ -429,10 +426,7 @@ fun MainActivity.debtDetailScreen(id: Long): View {
     col.addView(hbox(10) {
         addView(button("Ubah", Btn.GHOST, heightDp = 44) { showDebtSheet(d) }.lp(0, dp(44), 1f))
         addView(button("Hapus", Btn.DANGER, heightDp = 44) {
-            AlertDialog.Builder(this@debtDetailScreen)
-                .setMessage("Hapus catatan ini? Transaksi pinjaman yang terkait ikut terhapus. Tidak bisa dikembalikan.")
-                .setPositiveButton("Hapus") { _, _ -> db.deleteDebt(d.id); back(); snack("Catatan pinjaman dihapus") }
-                .setNegativeButton("Batal", null).show()
+            confirm("Hapus catatan ini? Transaksi pinjaman yang terkait ikut terhapus. Tidak bisa dikembalikan.") { db.deleteDebt(d.id); back(); snack("Catatan pinjaman dihapus") }
         }.lp(0, dp(44), 1f))
     })
 
@@ -455,17 +449,9 @@ fun MainActivity.showDebtSheet(existing: Debt?) {
 
     val kindCards = ArrayList<Pair<String, LinearLayout>>()
     val personLabel = text("", 13f, 600)
-    val flowLabel = TextView(this)
     val (amountBox, amountField) = field("Nominal (Rp)", existing?.amount?.toString() ?: "", "Mis. 500000", numeric = true)
-    val person = EditText(this).apply {
-        setText(existing?.person.orEmpty())
-        hint = "Nama orang atau tempat"
-        contentDescription = "Nama"
-        textSize = 15f; typeface = font(400); setTextColor(C.INK); setHintTextColor(C.MUTED)
-        background = round(C.SURFACE, 14, C.FIELD, 1); pad(14, 0); isSingleLine = true
-    }
-    val (flowRow, flowCb) = checkRow("", "Tidak dihitung sebagai pemasukan atau pengeluaran, jadi anggaran belanja tetap akurat.", true)
-    val flowTitle = ((flowRow as LinearLayout).getChildAt(1) as LinearLayout).getChildAt(0) as TextView
+    val person = input("Nama orang atau tempat", existing?.person.orEmpty())
+    val (flowRow, flowCb) = checkRow("Catat juga di Transaksi", "Tidak dihitung sebagai pemasukan atau pengeluaran, jadi anggaran belanja tetap akurat.", true)
 
     fun paintKind() {
         for ((id, v) in kindCards) {
@@ -475,8 +461,6 @@ fun MainActivity.showDebtSheet(existing: Debt?) {
             v.isSelected = on
         }
         personLabel.text = if (kind == "hutang") "Pinjam ke siapa?" else "Siapa yang pinjam?"
-        flowTitle.text = if (kind == "hutang") "Uangnya masuk ke saldoku" else "Uangnya keluar dari saldoku"
-        flowLabel.text = ""
     }
 
     content.addView(hbox(8) {
@@ -515,7 +499,7 @@ fun MainActivity.showDebtSheet(existing: Debt?) {
         dueChips.forEach { (id, v) -> styleChip(v, id == dueChoice) }
         dueHint.text = when {
             due == null -> "Tidak ada pengingat"
-            else -> "${shortDate(due!!)} · diingatkan H-1"
+            else -> "${shortDate(due!!)} · diingatkan sehari sebelumnya"
         }
     }
     val dueRow1 = hbox(6)
@@ -545,7 +529,7 @@ fun MainActivity.showDebtSheet(existing: Debt?) {
         addView(dueRow2)
         addView(dueHint)
     })
-    val (noteBox, noteField) = field("Catatan (opsional)", existing?.note.orEmpty(), "Mis. buat bayar kos")
+    val (noteBox, noteField) = field("Catatan (opsional)", existing?.note.orEmpty(), "Mis. untuk bayar kos")
     content.addView(noteBox)
     if (existing == null) content.addView(flowRow.apply { background = round(C.SURFACE, 16); pad(12, 12, 12, 12) })
 
@@ -558,7 +542,7 @@ fun MainActivity.showDebtSheet(existing: Debt?) {
             val newId = db.addDebt(kind, name, amount, due, noteField.text.toString(), flowCb.isChecked)
             assetTab = "hutang"
             dialog.dismiss()
-            snack("${if (kind == "hutang") "Hutang ke" else "Piutang"} $name dicatat") { db.deleteDebt(newId) }
+            snack("${if (kind == "hutang") "Utang ke" else "Piutang"} $name dicatat") { db.deleteDebt(newId) }
         } else {
             db.updateDebt(existing.id, kind, name, amount, due, noteField.text.toString())
             dialog.dismiss()
@@ -583,7 +567,7 @@ fun MainActivity.assetDetailScreen(id: Long): View {
             addView(badge(a.account?.let { Sources.initials(it) } ?: k.ini, k.bg, k.fg, 48, 14).apply { textSize = 15f })
             addView(vbox(2) {
                 addView(text("${if (a.isMoney) "Saldo" else "Nilai"} sekarang · ${k.label}", 13f, 400, C.MUTED))
-                addView(text(money(a.value, if (a.value < 0) "−" else ""), 28f, 800, if (a.value < 0) C.DANGER else C.INK).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
+                addView(text(money(a.value), 28f, 800, if (a.value < 0) C.DANGER else C.INK).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
             }.lp(0, WRAP, 1f))
         })
         val days = Wealth.daysSince(a.latest?.date, today) ?: 0
@@ -595,24 +579,13 @@ fun MainActivity.assetDetailScreen(id: Long): View {
         }
         addView(pill(tag, bg, fg))
         // nilai di akhir tiap bulan, 6 bulan terakhir (yang sudah ada nilainya)
-        val months = (5 downTo 0).map { java.time.YearMonth.from(today).minusMonths(it.toLong()) }
-            .map { ym -> ym to (if (ym == java.time.YearMonth.from(today)) today else ym.atEndOfMonth()) }
+        val months = (5 downTo 0).map { YearMonth.from(today).minusMonths(it.toLong()) }
+            .map { ym -> ym to (if (ym == YearMonth.from(today)) today else ym.atEndOfMonth()) }
             .filter { (_, day) -> a.values.any { v -> v.date <= day.toString() } }
             .map { (ym, day) -> ym to Wealth.assetValueAt(a, day) }
         if (months.size >= 2) {
-            val maxV = months.maxOf { it.second }
-            val minV = (months.minOf { it.second } * 0.95).toLong()
-            addView(hbox(8, Gravity.BOTTOM) {
-                contentDescription = "Nilai per bulan: " + months.joinToString(", ") { "${MONTHS_SHORT[it.first.monthValue - 1]} ${money(it.second)}" }
-                months.forEachIndexed { i, (ym, v) ->
-                    val h = 12 + ((v - minV).toFloat() / (maxV - minV).coerceAtLeast(1) * 50).toInt()
-                    addView(vbox(4) {
-                        gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
-                        addView(View(context).apply { background = round(if (i == months.lastIndex) k.fg else k.bg, 6) }.lp(MATCH, dp(h)))
-                        addView(text(MONTHS_SHORT[ym.monthValue - 1], 11f, 400, C.MUTED).apply { gravity = Gravity.CENTER })
-                    }.lp(0, MATCH, 1f))
-                }
-            }.lp(MATCH, dp(84)))
+            val desc = "Nilai per bulan: " + months.joinToString(", ") { (ym, v) -> "${ym.fmt("MMM")} ${money(v)}" }
+            addView(monthBars(desc, months, (months.minOf { it.second } * 0.95).toLong(), 84, 12, 50, k.fg, k.bg, C.MUTED))
         }
     })
 
@@ -624,9 +597,9 @@ fun MainActivity.assetDetailScreen(id: Long): View {
         addView(text(if (a.account != null) "Kalau angkanya beda dari yang asli, ketik saldo sebenarnya. Transaksi setelah ini menambah atau mengurangi dari situ." else "Cek nilai di app tempatmu menyimpan, lalu ketik di sini. App ini tidak mengambil harga dari internet.", 12f, 400, C.MUTED))
         addView(button(if (a.isMoney) "Simpan saldo" else "Simpan nilai", Btn.PRIMARY, heightDp = 48) {
             val v = valueField.text.toString().filter { it.isDigit() }.toLongOrNull()
-            if (v == null) { valueField.error = "Isi nilai dalam rupiah"; return@button }
+            if (v == null) { valueField.error = "Isi nominal dalam rupiah"; return@button }
             val vid = db.addAssetValue(a.id, v)
-            snack("Nilai ${a.name} diperbarui") { db.deleteAssetValue(vid) }
+            snack("${if (a.isMoney) "Saldo" else "Nilai"} ${a.name} diperbarui") { db.deleteAssetValue(vid) }
         })
     })
 
@@ -653,9 +626,7 @@ fun MainActivity.assetDetailScreen(id: Long): View {
     })
 
     col.addView(button("Hapus aset", Btn.DANGER, heightDp = 44) {
-        AlertDialog.Builder(this).setMessage("Hapus ${a.name} beserta riwayat nilainya? Tidak bisa dikembalikan.")
-            .setPositiveButton("Hapus") { _, _ -> db.deleteAsset(a.id); back(); snack("Aset dihapus") }
-            .setNegativeButton("Batal", null).show()
+        confirm("Hapus ${a.name} beserta riwayat nilainya? Tidak bisa dikembalikan.") { db.deleteAsset(a.id); back(); snack("Aset dihapus") }
     })
 
     return vbox {
@@ -666,7 +637,7 @@ fun MainActivity.assetDetailScreen(id: Long): View {
 
 // ===================================================================== tambah / ubah aset
 
-/** preset: bank/e-wallet yang langsung dipilih (dari tombol "Isi saldo"). */
+/** preset: bank/e-wallet yang langsung dipilih (dari tombol "Catat saldo"). */
 fun MainActivity.showAssetSheet(existing: Asset?, preset: String? = null) {
     var kind = existing?.kind ?: when (preset) { Accounts.CASH -> "tunai"; in Accounts.WALLETS -> "ewallet"; else -> "tabungan" }
     var account = existing?.account ?: preset
@@ -681,17 +652,19 @@ fun MainActivity.showAssetSheet(existing: Asset?, preset: String? = null) {
     val tiles = ArrayList<Pair<String, View>>()
     // bank/e-wallet mana: saldonya ikut transaksi dari app itu
     val linkRow = hbox(8)
+    val linkHint = text("", 12f, 400, C.MUTED)
     val linkBox = vbox(6) {
         addView(text("Yang mana?", 13f, 600))
         addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(linkRow) })
-        addView(text("Saldonya ikut berubah tiap ada transaksi dari app itu.", 12f, 400, C.MUTED))
+        addView(linkHint)
     }
     fun paintLinks() {
         val options = Accounts.ALL.filter { it != Accounts.CASH && it !in taken && (it in Accounts.WALLETS) == (kind == "ewallet") }
         if (account !in options) account = null
         linkBox.visibility = if (kind == "tabungan" || kind == "ewallet") View.VISIBLE else View.GONE
+        linkHint.text = if (account != null) "Saldonya ikut berubah tiap ada transaksi dari app itu." else "Saldo ini tidak ikut berubah. Perbarui sendiri."
         linkRow.removeAllViews()
-        for (a in (listOfNotNull(account) + options).distinct() + null) linkRow.addView(chip(a?.let { Sources.label(it) } ?: "Lainnya", a == account) {
+        for (a in (listOfNotNull(account) + options).distinct() + null) linkRow.addView(chip(a?.let { Sources.label(it) } ?: if (kind == "ewallet") "E-wallet lain" else "Bank lain", a == account) {
             val auto = nameField.text.isBlank() || nameField.text.toString() == account?.let { Sources.label(it) }
             account = a
             if (auto) nameField.setText(a?.let { Sources.label(it) }.orEmpty())
@@ -706,6 +679,7 @@ fun MainActivity.showAssetSheet(existing: Asset?, preset: String? = null) {
             v.isSelected = id == kind
         }
         nameField.hint = k.hint
+        (valueBox.getChildAt(0) as TextView).text = if (kind in Asset.MONEY_KINDS) "Saldo sekarang (Rp)" else "Nilai sekarang (Rp)"
         tip.text = k.tip
     }
     content.addView(vbox(8) {
@@ -740,7 +714,7 @@ fun MainActivity.showAssetSheet(existing: Asset?, preset: String? = null) {
         val link = if (kind == "tunai") Accounts.CASH.takeIf { it !in taken } else account
         if (existing == null) {
             val v = valueField.text.toString().filter { it.isDigit() }.toLongOrNull()
-            if (v == null) { valueField.error = "Isi nilai dalam rupiah"; return@button }
+            if (v == null) { valueField.error = "Isi nominal dalam rupiah"; return@button }
             val newId = db.addAsset(kind, name, v, link)
             assetTab = "aset"
             dialog.dismiss()

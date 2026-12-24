@@ -2,6 +2,7 @@ package com.fazle.catatotomatis
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
@@ -66,10 +67,6 @@ class MainActivity : Activity() {
     private var unlocked = false
     private var prompting = false
     private var stoppedAt = 0L
-
-    private val months = listOf("Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember")
-    private val monthsShort = listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
-    private val dayNames = listOf("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -199,7 +196,7 @@ class MainActivity : Activity() {
                 Tab.HOME -> tabFrame(homeScreen(), fab = true)
                 Tab.TX -> tabFrame(txScreen(), fab = true)
                 Tab.BUDGET -> tabFrame(budgetScreen(), fab = false)
-                Tab.ASSET -> tabFrame(assetScreen(), fab = false, extFab = if (assetTab == "aset") "Tambah aset" else "Catat hutang")
+                Tab.ASSET -> tabFrame(assetScreen(), fab = false, extFab = if (assetTab == "aset") "Tambah aset" else "Catat pinjaman")
                 Tab.MORE -> tabFrame(moreScreen(), fab = false)
             }
         }
@@ -246,7 +243,7 @@ class MainActivity : Activity() {
         val items = listOf(
             Triple(Tab.HOME, "Beranda", R.drawable.ic_home), Triple(Tab.TX, "Transaksi", R.drawable.ic_list),
             Triple(Tab.BUDGET, "Anggaran", R.drawable.ic_wallet), Triple(Tab.ASSET, "Aset", R.drawable.ic_pie),
-            Triple(Tab.MORE, "Lainnya", R.drawable.ic_settings),
+            Triple(Tab.MORE, "Pengaturan", R.drawable.ic_settings),
         )
         for ((t, label, res) in items) {
             val on = t == tab
@@ -411,16 +408,16 @@ class MainActivity : Activity() {
     fun notifPermissionGranted() = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     /** Nominal dengan tanda; tertutup bila mode sembunyi aktif. */
-    fun money(v: Long, sign: String = ""): String = if (hidden) "${sign}Rp•••••" else sign + Calc.rupiah(abs(v))
+    fun money(v: Long, sign: String = if (v < 0) "−" else ""): String = if (hidden) "${sign}Rp•••••" else sign + Calc.rupiah(abs(v))
 
-    fun signed(v: Long): String = money(v, if (v > 0) "+" else if (v < 0) "−" else "")
+    fun signed(v: Long): String = if (v > 0) money(v, "+") else money(v)
 
-    fun monthTitle(m: YearMonth) = "${months[m.monthValue - 1]} ${m.year}"
-    fun monthShort(m: YearMonth) = "${monthsShort[m.monthValue - 1]} ${m.year}"
+    fun monthTitle(m: YearMonth) = m.fmt("MMMM yyyy")
+    fun monthShort(m: YearMonth) = m.fmt("MMM yyyy")
 
     fun dayTitle(d: LocalDate): String {
         val today = LocalDate.now()
-        val base = "${dayNames[d.dayOfWeek.value - 1]}, ${d.dayOfMonth} ${monthsShort[d.monthValue - 1]}"
+        val base = d.fmt("EEEE, d MMM")
         return when (d) {
             today -> "Hari ini, $base"
             today.minusDays(1) -> "Kemarin, $base"
@@ -433,6 +430,11 @@ class MainActivity : Activity() {
     fun hhmm(iso: String) = parseTime(iso)?.let { "%02d:%02d".format(it.hour, it.minute) } ?: ""
 
     fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    /** Dialog konfirmasi dengan tombol Batal. */
+    fun confirm(message: String, yes: String = "Hapus", action: () -> Unit) {
+        AlertDialog.Builder(this).setMessage(message).setPositiveButton(yes) { _, _ -> action() }.setNegativeButton("Batal", null).show()
+    }
 
     fun notifyAlerts(alerts: List<Alert>) = alerts.forEach { Notifier.budgetAlert(this, it) }
 
@@ -448,7 +450,8 @@ class MainActivity : Activity() {
             contentResolver.openOutputStream(uri)!!.use { it.write(("﻿" + db.exportCsv()).toByteArray()) }
             snack("Tersimpan di Download/$name")
         } catch (e: Exception) {
-            toast("Ekspor gagal: ${e.message}")
+            android.util.Log.w("CatatOtomatis", "Ekspor gagal", e)
+            toast("File CSV gagal disimpan. Coba lagi.")
         }
     }
 

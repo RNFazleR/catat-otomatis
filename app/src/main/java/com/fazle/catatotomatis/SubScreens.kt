@@ -1,7 +1,6 @@
 package com.fazle.catatotomatis
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
@@ -140,7 +139,7 @@ fun MainActivity.pendingScreen(): View {
 /** Tempat uang dari notifikasi yang belum terbaca: app-nya sendiri, atau yang disebut di email. */
 private fun accountOf(n: RawNotif): String? = Sources.of(n.sourceApp)?.takeIf { it in Accounts.ALL } ?: Accounts.find(n.text)
 
-fun MainActivity.timeLabel(ms: Long): String {
+fun timeLabel(ms: Long): String {
     val dt = java.time.Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
     val d = dt.toLocalDate()
     val day = when (d) {
@@ -181,7 +180,7 @@ fun MainActivity.calendarScreen(): View {
         if (budget == null) {
             addView(tile("Anggaran", "Belum diatur", C.SURFACE, C.INK))
         } else {
-            addView(tile("Sisa", money(budget.remaining, if (budget.remaining < 0) "−" else ""), C.SURFACE, C.INK))
+            addView(tile("Sisa", money(budget.remaining), C.SURFACE, C.INK))
             addView(tile("Jatah/hari", jatah?.let { money(it) } ?: "-", C.SURFACE, C.INK))
             val over = budget.remaining < 0
             addView(tile("Status", if (over) "Lewat batas" else "Aman", if (over) C.DANGER_SOFT else C.PRIMARY_SOFT, if (over) C.DANGER else C.PRIMARY_DARK))
@@ -227,7 +226,7 @@ fun MainActivity.calendarScreen(): View {
                 }
             }.lp(MATCH, WRAP, t = if (r == 0) dp(2) else 0))
         }
-        addView(text("Angka = keluar hari itu · hijau + = ada pemasukan · oranye = lewat jatah harian", 12f, 400, C.MUTED).apply { gravity = Gravity.CENTER; pad(4, 6, 4, 0) })
+        addView(text("Hijau: pemasukan. Oranye: pengeluaran melebihi jatah harian. Lainnya: pengeluaran.", 12f, 400, C.MUTED).apply { gravity = Gravity.CENTER; pad(4, 6, 4, 0) })
     })
 
     val dayTx = db.transactionsOn(calDay.toString())
@@ -315,13 +314,13 @@ fun MainActivity.detailScreen(id: Long): View {
             addView(accountRow("Dari", account) { account = it })
             addView(accountRow("Ke", toAccount) { toAccount = it })
         } else {
-            addView(accountRow(if (isIn) "Masuk ke" else "Pakai", account) { account = it })
+            addView(accountRow(if (isIn) "Ke" else "Dari", account) { account = it })
         }
         if (!t.isLoan) addView(button(
             if (!t.isMove) "Ini cuma pindah uang" else if (isIn) "Bukan, ini pemasukan" else "Bukan, ini pengeluaran", Btn.SECONDARY, heightDp = 44,
         ) {
             db.setMove(t.id, !t.isMove)
-            snack(if (t.isMove) "Sekarang dihitung lagi" else "Jadi pindah uang, tidak dihitung") { db.restoreKind(t) }
+            snack(if (t.isMove) "Dihitung sebagai ${if (isIn) "pemasukan" else "pengeluaran"}" else "Jadi pindah uang, tidak dihitung") { db.restoreKind(t) }
         })
     })
     if (t.isLoan) col.addView(text("Transaksi pinjaman: tidak dihitung ke anggaran. Kelola dari tab Aset.", 13f, 400, C.MUTED2).apply { background = round(C.CHIP_BG, 12); pad(12) })
@@ -357,16 +356,14 @@ fun MainActivity.detailScreen(id: Long): View {
     })
     col.addView(button("Simpan perubahan", Btn.PRIMARY, heightDp = 52) {
         val v = amountField.text.toString().filter { it.isDigit() }.toLongOrNull()
-        if (v == null || v <= 0) { amountField.error = "Nominal harus lebih dari 0"; return@button }
+        if (v == null || v <= 0) { amountField.error = "Isi nominal lebih dari 0"; return@button }
         if (t.isMove && account == toAccount) { toast("Pilih asal dan tujuan yang berbeda"); return@button }
         notifyAlerts(db.updateTransaction(t.id, selected.takeIf { t.transfer == 0 }, v, noteField.text.toString(), account, toAccount))
         back()
         snack("Perubahan disimpan")
     })
     col.addView(button("Hapus transaksi", Btn.DANGER, R.drawable.ic_trash, 44) {
-        AlertDialog.Builder(this).setMessage("Hapus transaksi ini? Tidak bisa dikembalikan.")
-            .setPositiveButton("Hapus") { _, _ -> db.deleteTransaction(t.id); back(); snack("Transaksi dihapus") }
-            .setNegativeButton("Batal", null).show()
+        confirm("Hapus transaksi ini? Tidak bisa dikembalikan.") { db.deleteTransaction(t.id); back(); snack("Transaksi dihapus") }
     })
 
     return vbox {
@@ -382,8 +379,8 @@ fun MainActivity.setupScreen(): View {
     val col = vbox(14) { pad(20, 24, 20, 20) }
     if (stack.size > 1 || prefs.setupSeen) col.addView(iconButton(R.drawable.ic_back, "Kembali") { back() }.lp(dp(44), dp(44), l = -dp(12)))
     col.addView(vbox(8) {
-        addView(text("Catat pengeluaran tanpa ngetik", 26f, 800))
-        addView(text("Setiap notifikasi transaksi dari app bank dan e-wallet langsung dicatat dan dikategorikan otomatis.", 15f, 400, C.MUTED2))
+        addView(text("Catat pengeluaran tanpa mengetik", 26f, 800))
+        addView(text("Notifikasi transaksi dari bank dan e-wallet dicatat otomatis. Jika formatnya belum dikenali, kamu bisa memeriksanya dulu.", 15f, 400, C.MUTED2))
     })
     col.addView(hbox(10) {
         background = round(C.PRIMARY_SOFT, 14)
@@ -403,7 +400,7 @@ fun MainActivity.setupScreen(): View {
                     addView(text("Akses baca notifikasi", 15f, 700).lp(0, WRAP, 1f))
                     addView(if (enabled) pill("Aktif", C.PRIMARY_SOFT, C.PRIMARY_DARK) else pill("Belum aktif", C.DANGER_SOFT, C.DANGER))
                 })
-                addView(text("Hanya notifikasi app keuangan dan email struk yang dibaca. Chat dan app lain diabaikan.", 13f, 400, C.MUTED))
+                addView(text("App ini membaca notifikasi app keuangan dan email. Email yang bukan struk tidak disimpan. Chat dan app lain diabaikan.", 13f, 400, C.MUTED))
             }.lp(0, WRAP, 1f))
         })
         if (!enabled) {
@@ -427,7 +424,7 @@ fun MainActivity.setupScreen(): View {
         }.lp(dp(28), dp(28)))
         addView(vbox(2) {
             addView(text("Pengingat anggaran", 15f, 700))
-            addView(text("Kabari saat terpakai 80% dan 100%", 13f, 400, C.MUTED))
+            addView(text("Beri tahu saat terpakai 80% dan 100%", 13f, 400, C.MUTED))
         }.lp(0, WRAP, 1f))
         if (granted) addView(pill("Aktif", C.PRIMARY_SOFT, C.PRIMARY_DARK))
         else addView(text("Izinkan", 14f, 700, C.PRIMARY).apply {
@@ -437,7 +434,7 @@ fun MainActivity.setupScreen(): View {
     })
 
     col.addView(vbox(8) {
-        addView(text("Didukung", 13f, 600, C.MUTED))
+        addView(text("App yang didukung", 13f, 600, C.MUTED))
         val labels = Sources.LABELS.values.toList()
         for (chunk in labels.chunked(4)) addView(hbox(6) {
             chunk.forEach { addView(text(it, 12f, 600).apply { background = round(C.SURFACE, 999, C.BORDER, 1); pad(10, 5) }) }

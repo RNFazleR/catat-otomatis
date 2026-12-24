@@ -18,13 +18,6 @@ class LogicTest {
     }
 
     @Test
-    fun fixtureTerbacaLewatPolaTeksBilaPackageTakDikenal() {
-        for (c in Fixtures.CASES) {
-            assertEquals(c.text, c.expected.parser, Parsers.parse("unknown.app", c.text, c.receivedMs, wib)?.parser)
-        }
-    }
-
-    @Test
     fun judulNotifikasiDiDepanTidakMengganggu() {
         val c = Fixtures.CASES.first { it.expected.parser == "gopay" }
         assertEquals(c.expected, Parsers.parse(c.pkg, "GoPay. ${c.text}", c.receivedMs, wib))
@@ -146,7 +139,7 @@ class LogicTest {
 
         val m = Reminders.messages(listOf(due, mute, lunas, nanti), listOf(emas), java.time.LocalDate.of(2026, 12, 10))
         assertEquals(1, m.size)
-        assertEquals("Bayar hutang ke Budi besok", m[0].first)
+        assertEquals("Bayar utang ke Budi besok", m[0].first)
 
         val awalBulan = Reminders.messages(emptyList(), listOf(emas), java.time.LocalDate.of(2027, 1, 1))
         assertEquals("Saatnya perbarui nilai aset", awalBulan.single().first)

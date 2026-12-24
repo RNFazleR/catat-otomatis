@@ -40,7 +40,6 @@ data class Rule(
 data class SourceParser(
     val name: String,
     val packages: Set<String>,
-    val detect: Regex?,
     val rules: List<Rule>,
 )
 
@@ -148,7 +147,7 @@ object Parsers {
 
     val BUILTIN: List<SourceParser> = listOf(
         SourceParser(
-            "bca", setOf("com.bca", "com.bca.mybca.omni", "com.bca.mybca.omni.android"), r("""\b(m-Transfer|m-BCA|myBCA|BCA)\b"""),
+            "bca", setOf("com.bca", "com.bca.mybca.omni", "com.bca.mybca.omni.android"),
             listOf(
                 Rule(r("""Transaksi Debit $A di (?<merchant>.+?) pada (?<date>\d{2}[/-]\d{2}[/-]\d{2,4}) (?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)"""), "out"),
                 Rule(r("""m-Transfer BERHASIL ke (?<merchant>.+?) $A (?<date>\d{2}[/-]\d{2}[/-]\d{2,4}) (?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)"""), "out"),
@@ -157,7 +156,7 @@ object Parsers {
             ),
         ),
         SourceParser(
-            "mandiri", setOf("id.bmri.livin", "com.bankmandiri.livin"), r("""\b(Livin|Mandiri)\b"""),
+            "mandiri", setOf("id.bmri.livin", "com.bankmandiri.livin"),
             listOf(
                 Rule(r("""Pembayaran berhasil! $A ke (?<merchant>.+?),? (?<date>\d{1,2} [A-Za-z]{3,9} \d{4}),? (?<time>\d{2}[:.]\d{2})"""), "out"),
                 Rule(r("""Transfer $A ke (?<merchant>.+?) berhasil pada (?<date>\d{1,2} [A-Za-z]{3,9} \d{4}),? (?<time>\d{2}[:.]\d{2})"""), "out"),
@@ -165,7 +164,7 @@ object Parsers {
             ),
         ),
         SourceParser(
-            "bri", setOf("id.co.bri.brimo"), r("""\b(BRImo|BRI)\b"""),
+            "bri", setOf("id.co.bri.brimo"),
             listOf(
                 Rule(r("""Pembayaran $A ke (?<merchant>.+?) tgl (?<date>\d{2}/\d{2}/\d{4}) (?<time>\d{2}:\d{2}(?::\d{2})?)"""), "out"),
                 Rule(r("""Transfer ke (?<merchant>.+?) sebesar $A berhasil pada (?<date>\d{2}/\d{2}/\d{4}) (?<time>\d{2}:\d{2}(?::\d{2})?)"""), "out"),
@@ -173,7 +172,7 @@ object Parsers {
             ),
         ),
         SourceParser(
-            "bni", setOf("id.bni.wondr", "src.com.bni"), r("""\b(BNI|wondr)\b"""),
+            "bni", setOf("id.bni.wondr", "src.com.bni"),
             listOf(
                 Rule(r("""Debit $A di (?<merchant>.+?) (?<date>\d{2}-\d{2}-\d{4}) (?<time>\d{2}:\d{2})"""), "out"),
                 Rule(r("""Kredit $A dari (?<merchant>.+?) (?<date>\d{2}-\d{2}-\d{4}) (?<time>\d{2}:\d{2})"""), "in"),
@@ -181,7 +180,7 @@ object Parsers {
             ),
         ),
         SourceParser(
-            "gopay", setOf("com.gojek.app", "com.gojek.gopay"), r("""\b(GoPay|Gojek|GoFood|GoRide|GoCar|GoMart|GoSend)\b"""),
+            "gopay", setOf("com.gojek.app", "com.gojek.gopay"),
             listOf(
                 Rule(r("""Pembayaran $A ke (?<merchant>.+?) berhasil"""), "out"),
                 Rule(r("""Kamu bayar $A untuk (?<merchant>.+?)\.?$"""), "out"),
@@ -194,7 +193,7 @@ object Parsers {
             ),
         ),
         SourceParser(
-            "ovo", setOf("ovo.id"), r("""\bOVO\b"""),
+            "ovo", setOf("ovo.id"),
             listOf(
                 Rule(r("""Pembayaran ke (?<merchant>.+?) sebesar $A berhasil\.?(?: (?<date>\d{2}/\d{2}/\d{2,4}) (?<time>\d{2}[:.]\d{2}))?"""), "out"),
                 Rule(r("""Kamu menerima transfer sebesar $A dari (?<merchant>.+?)\.?$"""), "in"),
@@ -202,7 +201,7 @@ object Parsers {
             ),
         ),
         SourceParser(
-            "dana", setOf("id.dana"), Regex("""\bDANA\b"""),
+            "dana", setOf("id.dana"),
             listOf(
                 Rule(r("""Pembayaran $A ke (?<merchant>.+?) berhasil pakai DANA"""), "out"),
                 Rule(r("""Kamu dapat $A dari (?<merchant>.+?) di DANA"""), "in"),
@@ -210,25 +209,25 @@ object Parsers {
             ),
         ),
         SourceParser(
-            "shopeepay", setOf("com.shopeepay.id", "com.shopee.id"), r("""\bShopeePay\b"""),
+            "shopeepay", setOf("com.shopeepay.id", "com.shopee.id"),
             listOf(
                 Rule(r("""Pembayaran sebesar $A untuk pesanan di (?<merchant>.+?) berhasil"""), "out"),
                 Rule(r("""Pengembalian dana $A dari (?<merchant>.+?) telah masuk"""), "in"),
             ),
         ),
         // App keuangan lain: formatnya belum dikenal, jadi notifikasi ber-Rp masuk "Perlu dicek" dulu.
-        SourceParser("jago", setOf("com.jago.digitalBanking"), null, emptyList()),
-        SourceParser("seabank", setOf("id.co.bankbkemobile.digitalbank"), null, emptyList()),
-        SourceParser("blu", setOf("com.bcadigital.blu"), null, emptyList()),
-        SourceParser("jenius", setOf("com.btpn.dc"), null, emptyList()),
-        SourceParser("linkaja", setOf("com.telkom.mwallet"), null, emptyList()),
-        SourceParser("flip", setOf("id.flip"), null, emptyList()),
-        SourceParser("bsi", setOf("com.bsm.activity2"), null, emptyList()),
-        SourceParser("octo", setOf("id.co.cimbniaga.mobile.android"), null, emptyList()),
-        SourceParser("neo", setOf("com.bnc.finance"), null, emptyList()),
+        SourceParser("jago", setOf("com.jago.digitalBanking"), emptyList()),
+        SourceParser("seabank", setOf("id.co.bankbkemobile.digitalbank"), emptyList()),
+        SourceParser("blu", setOf("com.bcadigital.blu"), emptyList()),
+        SourceParser("jenius", setOf("com.btpn.dc"), emptyList()),
+        SourceParser("linkaja", setOf("com.telkom.mwallet"), emptyList()),
+        SourceParser("flip", setOf("id.flip"), emptyList()),
+        SourceParser("bsi", setOf("com.bsm.activity2"), emptyList()),
+        SourceParser("octo", setOf("id.co.cimbniaga.mobile.android"), emptyList()),
+        SourceParser("neo", setOf("com.bnc.finance"), emptyList()),
         // Email: hanya struk bank yang formatnya dikenal yang dicatat otomatis; email struk lain masuk "Perlu dicek".
         SourceParser(
-            "email", EMAIL_PACKAGES, null,
+            "email", setOf("com.google.android.gm", "com.microsoft.office.outlook", "com.samsung.android.email.provider"), // Gmail, Outlook, Samsung Email
             listOf(
                 // Struk QRIS wondr by BNI: label dan nilainya di baris terpisah.
                 Rule(
@@ -249,9 +248,6 @@ object Parsers {
         ),
     )
 
-    /** Gmail, Outlook, Samsung Email. */
-    val EMAIL_PACKAGES: Set<String> get() = setOf("com.google.android.gm", "com.microsoft.office.outlook", "com.samsung.android.email.provider")
-
     /** Package app yang notifikasinya dibaca. */
     val WATCHED_PACKAGES: Set<String> = BUILTIN.flatMap { it.packages }.toSet()
 
@@ -269,20 +265,13 @@ object Parsers {
         return null
     }
 
-    /** Pilih parser dari package (lalu pola teks), kembalikan hasil atau null. */
-    fun parse(pkg: String?, rawText: String, receivedMs: Long, zone: ZoneId = ZoneId.systemDefault(), parsers: List<SourceParser> = BUILTIN): Parsed? {
+    /** Pilih parser dari package, kembalikan hasil atau null. */
+    fun parse(pkg: String, rawText: String, receivedMs: Long, zone: ZoneId = ZoneId.systemDefault()): Parsed? {
+        val source = BUILTIN.firstOrNull { pkg.lowercase() in it.packages } ?: return null
         val text = rawText.replace(Regex("\\s+"), " ").trim()
         if (text.isEmpty()) return null
         val lined = rawText.lines().map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }.joinToString("\n")
-        val bySource = parsers.firstOrNull { pkg != null && pkg.lowercase() in it.packages }
-        if (bySource != null) return run(bySource, text, lined, receivedMs, zone)
-        val byDetect = parsers.firstOrNull { it.detect?.containsMatchIn(text) == true }
-        byDetect?.let { p -> run(p, text, lined, receivedMs, zone)?.let { return it } }
-        for (p in parsers) {
-            if (p === byDetect) continue
-            run(p, text, lined, receivedMs, zone)?.let { return it }
-        }
-        return null
+        return run(source, text, lined, receivedMs, zone)
     }
 
     /** Tebakan nominal pertama "Rp ..." untuk mengisi form tambah manual. */

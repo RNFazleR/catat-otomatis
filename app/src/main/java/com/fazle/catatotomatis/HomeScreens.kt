@@ -6,7 +6,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -47,7 +46,7 @@ fun MainActivity.txRow(t: Tx, topDivider: Boolean, at: String? = null): View = v
 
 // ===================================================================== Beranda
 
-/** Tempat uang yang muncul di transaksi tapi saldonya belum diisi. */
+/** Tempat uang yang muncul di transaksi tapi saldonya belum dicatat. */
 fun MainActivity.unfilledAccounts(assets: List<Asset>): List<String> =
     db.usedAccounts().filter { a -> assets.none { it.account == a } }
 
@@ -56,9 +55,9 @@ fun MainActivity.unfilledRow(a: String): View = hbox(12) {
     addView(badge(Sources.initials(a), C.CHIP_BG, C.MUTED2, 36, 12))
     addView(vbox(2) {
         addView(text(Sources.label(a), 14f, 600, lines = 1))
-        addView(text("Saldo belum diisi", 12f, 400, C.MUTED))
+        addView(text("Saldo belum dicatat", 12f, 400, C.MUTED))
     }.lp(0, WRAP, 1f))
-    addView(text("Isi saldo", 14f, 700, C.PRIMARY))
+    addView(text("Catat saldo", 14f, 700, C.PRIMARY))
     onTap(10) { showAssetSheet(null, a) }
 }
 
@@ -69,22 +68,33 @@ fun MainActivity.moneyCard(): View = card(padDp = 16) {
     val money = assets.filter { it.isMoney }
     addView(hbox {
         addView(text("Uangku ada di mana", 16f, 700).lp(0, WRAP, 1f))
-        if (money.isNotEmpty()) money.sumOf { it.value }.let { addView(text(money(it, if (it < 0) "−" else ""), 16f, 800)) }
+        if (money.isNotEmpty()) money.sumOf { it.value }.let { addView(text(money(it), 16f, 800)) }
     }.lp(MATCH, WRAP, b = dp(6)))
     for (a in money) addView(hbox(12) {
         minimumHeight = dp(52)
         val k = AssetKinds.of(a.kind)
         addView(badge(a.account?.let { Sources.initials(it) } ?: k.ini, k.bg, k.fg, 36, 12))
         addView(text(a.name, 14f, 600, lines = 1).lp(0, WRAP, 1f))
-        addView(text(money(a.value, if (a.value < 0) "−" else ""), 14f, 700, if (a.value < 0) C.DANGER else C.INK))
+        addView(text(money(a.value), 14f, 700, if (a.value < 0) C.DANGER else C.INK))
         onTap(10) { open(MainActivity.Sub.AssetDetail(a.id)) }
     })
     val empty = unfilledAccounts(assets)
     empty.forEach { addView(unfilledRow(it)) }
     if (money.isEmpty() && empty.isEmpty()) {
-        addView(text("Isi saldo bank, e-wallet, dan uang tunaimu sekali. Setelah itu ikut berubah tiap ada transaksi.", 13f, 400, C.MUTED))
-        addView(button("Isi saldo", Btn.SOFT, heightDp = 44) { showAssetSheet(null) }.lp(MATCH, dp(44), t = dp(10), b = dp(8)))
+        addView(text("Catat saldo bank, e-wallet, dan uang tunaimu sekali. Setelah itu saldonya ikut berubah tiap ada transaksi.", 13f, 400, C.MUTED))
+        addView(button("Catat saldo", Btn.SOFT, heightDp = 44) { showAssetSheet(null) }.lp(MATCH, dp(44), t = dp(10), b = dp(8)))
     }
+}
+
+private fun MainActivity.warningCard(title: String, body: String, action: () -> Unit): View = hbox(12) {
+    background = round(C.DANGER_SOFT, 18)
+    pad(14)
+    addView(icon(R.drawable.ic_info, C.DANGER, 20))
+    addView(vbox(2) {
+        addView(text(title, 14f, 700, C.DANGER))
+        addView(text(body, 13f, 400, C.INK))
+    }.lp(0, WRAP, 1f))
+    onTap(18) { action() }
 }
 
 fun MainActivity.homeScreen(): View {
@@ -109,27 +119,9 @@ fun MainActivity.homeScreen(): View {
     })
 
     if (!listenerEnabled()) {
-        col.addView(hbox(12) {
-            background = round(C.DANGER_SOFT, 18)
-            pad(14)
-            addView(icon(R.drawable.ic_info, C.DANGER, 20))
-            addView(vbox(2) {
-                addView(text("Akses notifikasi belum aktif", 14f, 700, C.DANGER))
-                addView(text("Transaksi belum bisa dicatat otomatis. Tap untuk mengaktifkan.", 13f, 400, C.INK))
-            }.lp(0, WRAP, 1f))
-            onTap(18) { open(MainActivity.Sub.Setup) }
-        })
+        col.addView(warningCard("Akses notifikasi belum aktif", "Transaksi belum bisa dicatat otomatis. Ketuk untuk mengaktifkan.") { open(MainActivity.Sub.Setup) })
     } else if (listenerStopped()) {
-        col.addView(hbox(12) {
-            background = round(C.DANGER_SOFT, 18)
-            pad(14)
-            addView(icon(R.drawable.ic_info, C.DANGER, 20))
-            addView(vbox(2) {
-                addView(text("Pembacaan notifikasi terhenti", 14f, 700, C.DANGER))
-                addView(text("Biasanya karena HP menghemat baterai. Tap untuk memperbaiki.", 13f, 400, C.INK))
-            }.lp(0, WRAP, 1f))
-            onTap(18) { fixListener() }
-        })
+        col.addView(warningCard("Pembacaan notifikasi terhenti", "Biasanya karena HP menghemat baterai. Ketuk untuk memperbaiki.") { fixListener() })
     }
 
     // kartu sisa anggaran
@@ -138,14 +130,14 @@ fun MainActivity.homeScreen(): View {
         background = round(C.HERO, 24)
         pad(20)
         if (total == null) {
-            addView(text("Sisa anggaran bulan ini", 14f, 500, C.HERO_TEXT))
+            addView(text("Sisa anggaran", 14f, 500, C.HERO_TEXT))
             addView(text("Belum ada anggaran", 26f, 800, C.SURFACE))
-            addView(text("Tentukan batas belanja bulanan supaya kelihatan sisa dan jatah aman per hari.", 14f, 400, C.HERO_TEXT))
+            addView(text("Tentukan batas belanja bulanan supaya sisa dan jatah aman per hari terlihat.", 14f, 400, C.HERO_TEXT))
             addView(button("Atur anggaran", Btn.SOFT, heightDp = 46) { goTab(MainActivity.Tab.BUDGET) })
         } else {
             val daysLeft = Calc.daysLeft(month, today)
             addView(hbox(8) {
-                addView(text("Sisa anggaran bulan ini", 14f, 500, C.HERO_TEXT).lp(0, WRAP, 1f))
+                addView(text("Sisa anggaran", 14f, 500, C.HERO_TEXT).lp(0, WRAP, 1f))
                 val tag = when {
                     isCurrent -> "$daysLeft hari lagi"
                     month.isBefore(YearMonth.from(today)) -> "Sudah lewat"
@@ -153,7 +145,7 @@ fun MainActivity.homeScreen(): View {
                 }
                 addView(text(tag, 12f, 600, C.SURFACE).apply { background = round(0x1FFFFFFF, 999); pad(10, 4) })
             })
-            addView(text(money(total.remaining, if (total.remaining < 0) "−" else ""), 38f, 800, if (total.remaining < 0) C.CORAL else C.SURFACE))
+            addView(text(money(total.remaining), 38f, 800, if (total.remaining < 0) C.CORAL else C.SURFACE))
             val pct = total.percent
             val fill = when { pct >= 100 -> C.CORAL; pct >= 80 -> 0xFFFBBF24.toInt(); else -> C.MINT }
             addView(vbox(8) {
@@ -164,7 +156,7 @@ fun MainActivity.homeScreen(): View {
                 })
             })
             val tip = when {
-                total.remaining < 0 -> "Sudah lewat ${money(-total.remaining)} dari batas" to R.drawable.ic_info
+                total.remaining < 0 -> "Melebihi batas ${money(-total.remaining)}" to R.drawable.ic_info
                 isCurrent -> "Aman belanja ${money(Calc.perDay(total.remaining, daysLeft))}/hari sampai akhir bulan" to R.drawable.ic_check
                 else -> "Sisa akhir bulan ${money(total.remaining)}" to R.drawable.ic_check
             }
@@ -180,7 +172,7 @@ fun MainActivity.homeScreen(): View {
     // ringkasan bulan
     val s = db.monthly(m)
     col.addView(card(padDp = 14, gapDp = 10) {
-        contentDescription = "Ringkasan bulan ini"
+        contentDescription = "Ringkasan ${monthTitle(month)}"
         addView(hbox(0) {
             fun cell(label: String, value: String, color: Int, first: Boolean) = vbox(2) {
                 if (!first) pad(10, 0, 0, 0)
@@ -194,10 +186,11 @@ fun MainActivity.homeScreen(): View {
             addView(cell("Selisih", signed(s.totalIn - s.totalOut), C.INK, false).lp(0, WRAP, 1f))
         })
         if (isCurrent) {
-            val d = db.daily(today.toString())
+            val txs = db.transactionsOn(today.toString()).filter { it.transfer == 0 }
+            val outs = txs.filter { it.type == "out" }
             addView(divider())
-            val biggest = d.largestOut?.merchant?.let { " · terbesar $it" } ?: ""
-            addView(text("Hari ini ${money(d.totalOut, "−")} · ${d.count} transaksi$biggest", 13f, 400, C.MUTED2, lines = 2))
+            val biggest = outs.maxByOrNull { it.amount }?.merchant?.let { " · terbesar $it" } ?: ""
+            addView(text("Hari ini ${money(outs.sumOf { it.amount }, "−")} · ${txs.size} transaksi$biggest", 13f, 400, C.MUTED2, lines = 2))
         }
     })
 
@@ -215,7 +208,7 @@ fun MainActivity.homeScreen(): View {
             }.lp(dp(36), dp(36)))
             addView(vbox(2) {
                 addView(text("$pending transaksi perlu dicek", 14f, 700, C.WARN_FG))
-                addView(text("Dari notifikasi, belum dicatat. Tap untuk konfirmasi.", 13f, 400, C.WARN_FG))
+                addView(text("Dari notifikasi, belum dicatat. Ketuk untuk konfirmasi.", 13f, 400, C.WARN_FG))
             }.lp(0, WRAP, 1f))
             addView(icon(R.drawable.ic_chevron_right, C.WARN_FG, 18))
             onTap(18) { open(MainActivity.Sub.Pending) }
@@ -226,10 +219,10 @@ fun MainActivity.homeScreen(): View {
     col.addView(card(gapDp = 14) {
         addView(hbox {
             addView(text("Pengeluaran per kategori", 16f, 700).lp(0, WRAP, 1f))
-            addView(text("vs ${monthTitle(month.minusMonths(1)).substringBefore(' ')}", 12f, 400, C.MUTED))
+            addView(text("dibanding ${monthTitle(month.minusMonths(1)).substringBefore(' ')}", 12f, 400, C.MUTED))
         })
         val cats = s.categories.filter { it.total > 0 || it.previous > 0 }
-        if (cats.isEmpty()) addView(text("Belum ada pengeluaran bulan ini.", 14f, 400, C.MUTED))
+        if (cats.isEmpty()) addView(text("Belum ada pengeluaran di bulan tersebut.", 14f, 400, C.MUTED))
         val max = (cats.maxOfOrNull { it.total } ?: 1L).coerceAtLeast(1L)
         for (c in cats) {
             val st = Style.cat(c.name)
@@ -264,7 +257,7 @@ fun MainActivity.homeScreen(): View {
             addView(text("Transaksi terakhir", 16f, 700).lp(0, WRAP, 1f))
             addView(text("Lihat semua", 14f, 600, C.PRIMARY).apply { gravity = Gravity.CENTER; pad(8, 0) }.onTap(8) { goTab(MainActivity.Tab.TX) }.lp(WRAP, dp(44)))
         })
-        val txs = db.transactions(m, 5)
+        val txs = db.searchTransactions(m, "", "semua").take(5)
         if (txs.isEmpty()) addView(text("Belum ada transaksi. Transaksi dari notifikasi bank/e-wallet muncul di sini otomatis.", 14f, 400, C.MUTED).apply { pad(0, 8, 0, 12) })
         txs.forEach { addView(txRow(it, true)) }
     })
@@ -295,7 +288,7 @@ fun MainActivity.txScreen(): View {
         list.removeAllViews()
         val txs = db.searchTransactions(m, txQuery, txFilter)
         if (txs.isEmpty()) {
-            list.addView(text(if (txQuery.isBlank() && txFilter == "semua") "Belum ada transaksi di bulan ini." else "Tidak ada transaksi yang cocok.", 14f, 400, C.MUTED).apply {
+            list.addView(text(if (txQuery.isBlank() && txFilter == "semua") "Belum ada transaksi di bulan tersebut." else "Tidak ada transaksi yang cocok.", 14f, 400, C.MUTED).apply {
                 gravity = Gravity.CENTER; pad(0, 32)
             })
             return
@@ -320,7 +313,7 @@ fun MainActivity.txScreen(): View {
     // cari
     val search = EditText(this).apply {
         setText(txQuery)
-        hint = "Cari merchant, catatan, kategori"
+        hint = "Cari toko, catatan, kategori"
         contentDescription = "Cari transaksi"
         background = null
         textSize = 15f
@@ -345,31 +338,19 @@ fun MainActivity.txScreen(): View {
     top.addView(hbox(6) {
         contentDescription = "Saring transaksi"
         val chips = ArrayList<Pair<String, android.widget.TextView>>()
+        fun paintChips() = chips.forEach { (id, c) ->
+            val on = id == txFilter
+            c.background = ripple(round(if (on) C.HERO else C.SURFACE, 18, if (on) C.HERO else C.BORDER, 1), 18)
+            c.setTextColor(if (on) C.SURFACE else C.INK)
+            c.isSelected = on
+        }
         for ((id, label) in listOf("semua" to "Semua", "keluar" to "Keluar", "masuk" to "Masuk", "pindah" to "Pindah", "manual" to "Manual")) {
             val c = text(label, 13f, 600).apply { gravity = Gravity.CENTER }
-            fun style() {
-                val on = txFilter == id
-                c.background = ripple(round(if (on) C.HERO else C.SURFACE, 18, if (on) C.HERO else C.BORDER, 1), 18)
-                c.setTextColor(if (on) C.SURFACE else C.INK)
-                c.isSelected = on
-            }
-            style()
+            c.setOnClickListener { txFilter = id; paintChips(); fill() }
             chips += id to c
             addView(c.lp(0, dp(36), 1f))
         }
-        // perbarui gaya semua chip setelah klik
-        chips.forEach { (id, c) ->
-            c.setOnClickListener {
-                txFilter = id
-                chips.forEach { (cid, v) ->
-                    val on = cid == txFilter
-                    v.background = ripple(round(if (on) C.HERO else C.SURFACE, 18, if (on) C.HERO else C.BORDER, 1), 18)
-                    v.setTextColor(if (on) C.SURFACE else C.INK)
-                    v.isSelected = on
-                }
-                fill()
-            }
-        }
+        paintChips()
     })
     fill()
     return vbox {

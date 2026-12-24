@@ -8,10 +8,8 @@ object Sources {
         "jago" to "Jago", "seabank" to "SeaBank", "blu" to "blu", "jenius" to "Jenius", "linkaja" to "LinkAja",
         "flip" to "Flip", "bsi" to "BSI", "octo" to "OCTO", "neo" to "neo+", "email" to "Email",
     )
-    val INITIALS: Map<String, String> = mapOf(
-        "bca" to "BC", "mandiri" to "MD", "bri" to "BR", "bni" to "BN",
-        "gopay" to "GP", "ovo" to "OV", "dana" to "DA", "shopeepay" to "SP", "email" to "EM", "tunai" to "Tn",
-    )
+    /** Hanya yang inisialnya bukan dua huruf pertama. */
+    private val INITIALS = mapOf("mandiri" to "MD", "gopay" to "GP", "shopeepay" to "SP", "tunai" to "Tn")
 
     /** Package -> nama parser, mis. "id.dana" -> "dana". */
     fun of(pkg: String?): String? = Parsers.BUILTIN.firstOrNull { pkg in it.packages }?.name
@@ -19,12 +17,10 @@ object Sources {
     fun packagesOf(source: String): Set<String> = Parsers.BUILTIN.firstOrNull { it.name == source }?.packages ?: emptySet()
 
     /** Label untuk nama parser, package, atau "manual". */
-    fun label(sourceOrPkg: String?): String = when {
-        sourceOrPkg == null -> "-"
-        sourceOrPkg == "manual" -> "manual"
-        sourceOrPkg == Accounts.CASH -> "Tunai"
-        LABELS.containsKey(sourceOrPkg) -> LABELS.getValue(sourceOrPkg)
-        else -> of(sourceOrPkg)?.let { LABELS[it] } ?: sourceOrPkg
+    fun label(sourceOrPkg: String?): String = when (sourceOrPkg) {
+        null -> "-"
+        Accounts.CASH -> "Tunai"
+        else -> LABELS[sourceOrPkg] ?: LABELS[of(sourceOrPkg)] ?: sourceOrPkg
     }
 
     fun initials(sourceOrPkg: String?): String =

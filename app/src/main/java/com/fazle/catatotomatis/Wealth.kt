@@ -29,10 +29,14 @@ data class Asset(
     val account: String? = null, val flows: List<Flow> = emptyList(),
 ) {
     /** Tempat uang (bisa langsung dipakai), bukan investasi/barang. */
-    val isMoney get() = kind in setOf("tabungan", "ewallet", "tunai")
+    val isMoney get() = kind in MONEY_KINDS
     /** Nilai terbaru (urut tanggal lalu id). */
     val latest get() = values.maxWithOrNull(compareBy<AssetValue> { it.date }.thenBy { it.id })
     val value get() = latest?.let { from(it) } ?: 0L
+
+    companion object {
+        val MONEY_KINDS = setOf("tabungan", "ewallet", "tunai")
+    }
 
     fun from(v: AssetValue, untilDay: String? = null): Long =
         v.value + flows.filter { it.atMs > v.atMs && (untilDay == null || it.date <= untilDay) }.sumOf { it.delta }

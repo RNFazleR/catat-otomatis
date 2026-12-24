@@ -1,14 +1,10 @@
 package com.fazle.catatotomatis
 
 import android.app.DatePickerDialog
-import android.app.Dialog
 import android.app.TimePickerDialog
-import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.TextView
 import java.time.Instant
@@ -42,7 +38,8 @@ fun MainActivity.showAddSheet(
     prefillAmount: Long? = null, prefillMerchant: String? = null, whenMs: Long = System.currentTimeMillis(),
     rawId: Long? = null, source: String? = null, account: String? = prefs.lastAccount, move: Pair<String?, String?>? = null,
 ) {
-    val dialog = Dialog(this)
+    val sheet = vbox(12) { pad(16, 10, 16, 16) }
+    val dialog = bottomSheet(sheet)
     val cats = db.categories()
     var type = if (move != null) "move" else "out" // out | in | move (pindah uang)
     var acc = account
@@ -64,21 +61,8 @@ fun MainActivity.showAddSheet(
     val catChips = ArrayList<Pair<Long?, TextView>>()
     val eqKey = text("C", 20f, 700).apply { gravity = Gravity.CENTER }
 
-    val merchant = EditText(this).apply {
-        setText(prefillMerchant.orEmpty())
-        hint = "Merchant / keterangan"
-        contentDescription = "Merchant atau keterangan"
-        textSize = 15f; typeface = font(400); setTextColor(C.INK); setHintTextColor(C.MUTED)
-        background = round(C.SURFACE, 14, C.FIELD, 1); pad(14, 0); isSingleLine = true
-        showSoftInputOnFocus = true
-    }
-    val note = EditText(this).apply {
-        hint = "Catatan (opsional)"
-        contentDescription = "Catatan"
-        textSize = 15f; typeface = font(400); setTextColor(C.INK); setHintTextColor(C.MUTED)
-        background = round(C.SURFACE, 14, C.FIELD, 1); pad(14, 0); isSingleLine = true
-        visibility = View.GONE
-    }
+    val merchant = input("Toko atau keterangan", prefillMerchant.orEmpty())
+    val note = input("Catatan (opsional)").apply { visibility = View.GONE }
 
     fun paintType() {
         for ((v, t) in listOf(outBtn to "out", inBtn to "in", moveBtn to "move")) {
@@ -95,7 +79,7 @@ fun MainActivity.showAddSheet(
             accountHost.addView(accountRow("Ke", moveTo) { moveTo = it })
             accountHost.addView(text("Cuma pindah tempat, tidak dihitung sebagai pengeluaran.", 12f, 400, C.MUTED))
         } else {
-            accountHost.addView(accountRow(if (type == "in") "Masuk ke" else "Pakai", acc) { acc = it })
+            accountHost.addView(accountRow(if (type == "in") "Ke" else "Dari", acc) { acc = it })
         }
     }
     fun paintAmount() {
@@ -107,20 +91,15 @@ fun MainActivity.showAddSheet(
         eqKey.text = if (hasOp) "=" else "C"
         eqKey.contentDescription = if (hasOp) "Hitung" else "Hapus semua"
     }
-    fun paintDate() {
-        val dt = Instant.ofEpochMilli(occurred).atZone(ZoneId.systemDefault())
-        val d = dt.toLocalDate()
-        val day = if (d == LocalDate.now()) "Hari ini" else dayTitle(d).substringAfter(", ").let { if (dayTitle(d).startsWith("Kemarin")) "Kemarin" else it }
-        dateView.text = "%s, %02d:%02d".format(day, dt.hour, dt.minute)
-    }
+    fun paintDate() { dateView.text = timeLabel(occurred) }
     fun paintCats() = catChips.forEach { (id, v) -> styleChip(v, id == catId) }
 
     fun save() {
         val amount = Calc.evalExpr(expr)
-        if (amount <= 0) { toast("Masukkan nominal lebih dari 0"); return }
+        if (amount <= 0) { toast("Isi nominal lebih dari 0"); return }
         val (tx, alerts) = if (type == "move") {
             if (moveFrom == null && moveTo == null) { toast("Pilih uangnya pindah dari mana atau ke mana"); return }
-            if (moveFrom == moveTo) { toast("Asal dan tujuannya sama"); return }
+            if (moveFrom == moveTo) { toast("Pilih asal dan tujuan yang berbeda"); return }
             db.addManual(amount, if (moveFrom != null) "out" else "in", null, null, occurred, note.text.toString(), source ?: "manual", Tx.MOVE, moveFrom, moveTo)
         } else {
             if (rawId == null) prefs.lastAccount = acc
@@ -148,9 +127,7 @@ fun MainActivity.showAddSheet(
         paintAmount()
     }
 
-    val sheet = vbox(12) {
-        background = round(C.BG, 24).apply { cornerRadii = floatArrayOf(dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), 0f, 0f, 0f, 0f) }
-        pad(16, 10, 16, 16)
+    sheet.apply {
         addView(View(context).apply { background = round(0xFFC5CFCB.toInt(), 2) }.lp(dp(36), dp(4), gravity = Gravity.CENTER_HORIZONTAL))
         // judul + toggle
         addView(hbox(10) {
@@ -280,13 +257,6 @@ fun MainActivity.showAddSheet(
     }
 
     paintType(); paintAmount(); paintDate(); paintCats()
-    dialog.setContentView(sheet)
-    dialog.window?.apply {
-        setBackgroundDrawable(ColorDrawable(0))
-        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        setGravity(Gravity.BOTTOM)
-        setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
-        setWindowAnimations(android.R.style.Animation_InputMethod)
-    }
+    dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
     dialog.show()
 }

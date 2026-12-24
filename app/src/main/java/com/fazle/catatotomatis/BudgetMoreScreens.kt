@@ -37,13 +37,13 @@ fun MainActivity.budgetScreen(): View {
             }.flp(MATCH, MATCH, Gravity.CENTER))
         }.lp(dp(112), dp(112)))
         addView(vbox(6) {
-            addView(text("Total bulan ini", 13f, 400, C.MUTED))
+            addView(text("Total sebulan", 13f, 400, C.MUTED))
             if (total == null) {
                 addView(text("Belum diatur", 20f, 800))
                 addView(text("Atur batas supaya ada sisa & jatah harian.", 13f, 400, C.MUTED2))
             } else {
                 addView(text(money(total.limit), 22f, 800, lines = 1))
-                addView(text((if (total.remaining < 0) "Lewat " else "Sisa ") + money(kotlin.math.abs(total.remaining)), 13f, 600, if (total.remaining < 0) C.DANGER else C.PRIMARY))
+                addView(text((if (total.remaining < 0) "Melebihi batas " else "Sisa ") + money(kotlin.math.abs(total.remaining)), 13f, 600, if (total.remaining < 0) C.DANGER else C.PRIMARY))
             }
             addView(text(if (total == null) "Atur batas" else "Ubah batas", 13f, 600).apply {
                 gravity = Gravity.CENTER
@@ -81,7 +81,7 @@ fun MainActivity.budgetScreen(): View {
             addView(bar((p / 100).toFloat(), barColor, C.DIVIDER, 8))
             val days = Calc.daysLeft(month, java.time.LocalDate.now())
             val left = when {
-                u.remaining < 0 -> "Lewat ${money(-u.remaining)} dari batas"
+                u.remaining < 0 -> "Melebihi batas ${money(-u.remaining)}"
                 days > 0 && month == java.time.YearMonth.now() -> "Sisa ${money(u.remaining)} · ${money(Calc.perDay(u.remaining, days))}/hari"
                 else -> "Sisa ${money(u.remaining)}"
             }
@@ -159,7 +159,7 @@ fun MainActivity.budgetDialog(m: String, initialCat: Long?, initialLimit: Long?)
 
 fun MainActivity.moreScreen(): View {
     val col = vbox(10) { pad(20, 20, 20, 110) }
-    col.addView(text("Lainnya", 22f, 800).apply { pad(0, 0, 0, 6) })
+    col.addView(text("Pengaturan", 22f, 800).apply { pad(0, 0, 0, 6) })
 
     fun section(title: String) = col.addView(text(title, 13f, 700, C.MUTED).apply { pad(4, 10, 4, 0) })
     fun switchRow(parent: android.widget.LinearLayout, label: String, desc: String?, on: Boolean, last: Boolean, change: (Boolean) -> Unit) {
@@ -179,7 +179,7 @@ fun MainActivity.moreScreen(): View {
     col.addView(vbox {
         background = round(C.SURFACE, 18)
         pad(14, 0, 8, 0)
-        switchRow(this, "Kunci dengan sidik jari", "Minta sidik jari atau PIN setiap app dibuka", prefs.lock, false) { v ->
+        switchRow(this, "Kunci dengan sidik jari", "Minta sidik jari atau PIN jika app ditinggal lebih dari 1 menit", prefs.lock, false) { v ->
             if (v && !canUseBiometric()) {
                 toast("Atur sidik jari atau kunci layar di pengaturan HP dulu")
                 render()
@@ -189,11 +189,11 @@ fun MainActivity.moreScreen(): View {
                 snack(if (v) "Kunci sidik jari aktif" else "Kunci sidik jari mati")
             }
         }
-        switchRow(this, "Sembunyikan nominal", "Beranda dibuka dengan angka tertutup", prefs.hideAmounts, false) { v ->
+        switchRow(this, "Sembunyikan nominal", "Nominal disembunyikan saat app dibuka", prefs.hideAmounts, false) { v ->
             prefs.hideAmounts = v; hidden = v
         }
-        switchRow(this, "Pengingat anggaran", "Kabari saat terpakai 80% dan 100%", prefs.alerts, false) { v -> prefs.alerts = v }
-        switchRow(this, "Kabari transaksi tercatat", "Notifikasi setiap transaksi tercatat otomatis atau perlu dicek", prefs.txNotif, true) { v -> prefs.txNotif = v }
+        switchRow(this, "Pengingat anggaran", "Beri tahu saat terpakai 80% dan 100%", prefs.alerts, false) { v -> prefs.alerts = v }
+        switchRow(this, "Beri tahu saat transaksi dicatat", "Juga saat ada transaksi yang perlu dicek", prefs.txNotif, true) { v -> prefs.txNotif = v }
     })
 
     section("Notifikasi")
@@ -218,7 +218,7 @@ fun MainActivity.moreScreen(): View {
                     addView(text("Status pembacaan", 15f, 600))
                     val last = prefs.lastReadMs
                     val desc = when {
-                        stopped -> "Terhenti. Tap untuk memperbaiki."
+                        stopped -> "Terhenti. Ketuk untuk memperbaiki."
                         last == 0L -> "Belum ada notifikasi dari app keuangan sejak dipasang."
                         else -> "Terakhir membaca ${Sources.label(prefs.lastReadPkg)}, ${ago(last)}."
                     }
@@ -273,8 +273,8 @@ fun MainActivity.moreScreen(): View {
         addView(hbox(12) {
             minimumHeight = dp(60)
             addView(vbox(2) {
-                addView(text("Kategori & aturan merchant", 15f, 600))
-                addView(text(if (learned.isEmpty()) "Belum ada koreksi kategori" else "${learned.size} merchant sudah dipelajari", 12f, 400, C.MUTED))
+                addView(text("Kategori per toko", 15f, 600))
+                addView(text(if (learned.isEmpty()) "Belum ada koreksi kategori" else "Kategori ${learned.size} toko sudah diingat", 12f, 400, C.MUTED))
             }.lp(0, WRAP, 1f))
             addView(icon(R.drawable.ic_chevron_right, C.MUTED, 18))
             onTap(12) { rulesDialog() }
@@ -302,15 +302,15 @@ fun MainActivity.moreScreen(): View {
 private fun MainActivity.rulesDialog() {
     val rules = db.learnedRules()
     if (rules.isEmpty()) {
-        AlertDialog.Builder(this).setTitle("Aturan merchant")
-            .setMessage("Belum ada. Saat kamu mengubah kategori sebuah transaksi, merchant itu diingat di sini.")
+        AlertDialog.Builder(this).setTitle("Kategori per toko")
+            .setMessage("Belum ada. Saat kamu mengubah kategori transaksi, kategori untuk toko itu diingat di sini.")
             .setPositiveButton("Oke", null).show()
         return
     }
-    AlertDialog.Builder(this).setTitle("Ketuk untuk menghapus aturan")
+    AlertDialog.Builder(this).setTitle("Ketuk toko untuk menghapusnya")
         .setItems(rules.map { "${it.second}  →  ${Style.title(it.third)}" }.toTypedArray()) { _, i ->
             db.deleteRule(rules[i].first)
-            snack("Aturan \"${rules[i].second}\" dihapus")
+            snack("Kategori untuk \"${rules[i].second}\" tidak diingat lagi")
         }
         .setNegativeButton("Tutup", null).show()
 }
