@@ -10,7 +10,7 @@ object Sources {
     )
     val INITIALS: Map<String, String> = mapOf(
         "bca" to "BC", "mandiri" to "MD", "bri" to "BR", "bni" to "BN",
-        "gopay" to "GP", "ovo" to "OV", "dana" to "DA", "shopeepay" to "SP", "email" to "EM",
+        "gopay" to "GP", "ovo" to "OV", "dana" to "DA", "shopeepay" to "SP", "email" to "EM", "tunai" to "Tn",
     )
 
     /** Package -> nama parser, mis. "id.dana" -> "dana". */
@@ -22,12 +22,13 @@ object Sources {
     fun label(sourceOrPkg: String?): String = when {
         sourceOrPkg == null -> "-"
         sourceOrPkg == "manual" -> "manual"
+        sourceOrPkg == Accounts.CASH -> "Tunai"
         LABELS.containsKey(sourceOrPkg) -> LABELS.getValue(sourceOrPkg)
         else -> of(sourceOrPkg)?.let { LABELS[it] } ?: sourceOrPkg
     }
 
     fun initials(sourceOrPkg: String?): String =
-        INITIALS[sourceOrPkg] ?: INITIALS[of(sourceOrPkg)] ?: (sourceOrPkg ?: "?").take(2).uppercase()
+        INITIALS[sourceOrPkg] ?: INITIALS[of(sourceOrPkg)] ?: (of(sourceOrPkg) ?: sourceOrPkg ?: "?").take(2).uppercase()
 
     private val MERCHANT = Regex(
         """\b(?:ke|di|dari)\s+([A-Z0-9][A-Z0-9&'.\- ]{1,40}?)(?=\s+(?:telah|berhasil|sukses|pada|tgl|tanggal|sebesar)\b|[.,!]|$)""",

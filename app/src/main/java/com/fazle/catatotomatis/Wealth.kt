@@ -17,18 +17,32 @@ data class Debt(
     val isHutang get() = kind == "hutang"
 }
 
-data class AssetValue(val id: Long, val assetId: Long, val value: Long, val date: String)
+/** atMs: saat nilainya diisi; transaksi sesudahnya ikut mengubah saldo. */
+data class AssetValue(val id: Long, val assetId: Long, val value: Long, val date: String, val atMs: Long = 0)
 
-data class Asset(val id: Long, val kind: String, val name: String, val include: Boolean, val remind: Boolean, val values: List<AssetValue>) {
+/** Uang masuk (+) / keluar (−) dari satu tempat uang. */
+data class Flow(val date: String, val atMs: Long, val delta: Long)
+
+/** account terisi = saldo ikut transaksi: nilai terakhir yang diisi user ± flows sesudahnya. */
+data class Asset(
+    val id: Long, val kind: String, val name: String, val include: Boolean, val remind: Boolean, val values: List<AssetValue>,
+    val account: String? = null, val flows: List<Flow> = emptyList(),
+) {
+    /** Tempat uang (bisa langsung dipakai), bukan investasi/barang. */
+    val isMoney get() = kind in setOf("tabungan", "ewallet", "tunai")
     /** Nilai terbaru (urut tanggal lalu id). */
     val latest get() = values.maxWithOrNull(compareBy<AssetValue> { it.date }.thenBy { it.id })
-    val value get() = latest?.value ?: 0L
+    val value get() = latest?.let { from(it) } ?: 0L
+
+    fun from(v: AssetValue, untilDay: String? = null): Long =
+        v.value + flows.filter { it.atMs > v.atMs && (untilDay == null || it.date <= untilDay) }.sumOf { it.delta }
 }
 
 /** Hitungan kekayaan bersih. Logika murni, diuji di LogicTest. */
 object Wealth {
     fun assetValueAt(a: Asset, day: LocalDate): Long =
-        a.values.filter { it.date <= day.toString() }.maxWithOrNull(compareBy<AssetValue> { it.date }.thenBy { it.id })?.value ?: 0L
+        a.values.filter { it.date <= day.toString() }.maxWithOrNull(compareBy<AssetValue> { it.date }.thenBy { it.id })
+            ?.let { a.from(it, day.toString()) } ?: 0L
 
     /** Sisa pinjaman per tanggal tertentu (0 bila belum dipinjam). */
     fun remainingAt(d: Debt, day: LocalDate): Long {

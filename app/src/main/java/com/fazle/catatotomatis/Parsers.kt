@@ -12,14 +12,30 @@ data class Parsed(
     val type: String, // "in" | "out"
     val merchant: String?,
     val occurredAt: String,
-)
+    /** Pindah uang antar tempat milik sendiri (top-up): bukan pengeluaran/pemasukan. */
+    val move: Boolean = false,
+    /** Tempat uang di seberang bila disebut di teksnya, mis. top-up "via BNI" -> "bni". */
+    val other: String? = null,
+    /** Tempat uang yang berubah bila bukan app pengirimnya, mis. email struk wondr -> "bni". */
+    val account: String? = null,
+    /** Biaya di luar `amount` (biaya top-up). */
+    val fee: Long = 0,
+) {
+    val self: String get() = account ?: parser
+    /** (dari, ke) */
+    val sides: Pair<String?, String?> get() = if (type == "out") self to other else other to self
+}
 
 /**
  * Aturan regex. Named group: amount (wajib), merchant, date, time, type.
  * type tetap ("in"/"out"), atau null = deteksi dari teks group `type`.
  * lines = cocokkan ke teks yang baris-barisnya dipertahankan (untuk email struk berformat label/nilai).
+ * move = top-up dan sejenisnya; group `other` (atau merchant) menyebut tempat uang di seberangnya. account: lihat Parsed.
  */
-data class Rule(val pattern: Regex, val type: String? = null, val merchant: String? = null, val lines: Boolean = false)
+data class Rule(
+    val pattern: Regex, val type: String? = null, val merchant: String? = null, val lines: Boolean = false,
+    val move: Boolean = false, val account: String? = null,
+)
 
 data class SourceParser(
     val name: String,
@@ -118,12 +134,16 @@ object Parsers {
             type = type,
             merchant = cleanMerchant(m.g("merchant")) ?: rule.merchant,
             occurredAt = parseLocalDate(m.g("date"), m.g("time"), receivedMs, zone),
+            move = rule.move,
+            other = if (rule.move) Accounts.find(m.g("other") ?: m.g("merchant")) else null,
+            account = rule.account,
+            fee = parseRupiah(m.g("fee")) ?: 0,
         )
     }
 
     // ---------------- Parser bawaan ----------------
     private const val A = """(?:Rp\.?|IDR)\s?(?<amount>[\d.,]+)"""
-    /** Tanggal & jam di email struk wondr: "15 Desember 2026" atau "14-Des-2026", lalu "16:49:25 WIB". */
+    /** Tanggal & jam di email struk wondr: "5 Desember 2026" atau "04-Des-2026", lalu "08:30:15 WIB". */
     private const val WONDR_WHEN = """\nTanggal\n(?<date>\d{1,2}[ -][A-Za-z]{3,9}[ -]\d{4})\nWaktu\n(?<time>\d{2}[:.]\d{2}(?:[:.]\d{2})?)"""
 
     val BUILTIN: List<SourceParser> = listOf(
@@ -157,7 +177,7 @@ object Parsers {
             listOf(
                 Rule(r("""Debit $A di (?<merchant>.+?) (?<date>\d{2}-\d{2}-\d{4}) (?<time>\d{2}:\d{2})"""), "out"),
                 Rule(r("""Kredit $A dari (?<merchant>.+?) (?<date>\d{2}-\d{2}-\d{4}) (?<time>\d{2}:\d{2})"""), "in"),
-                Rule(r("""Top-?up sebesar $A ke (?<merchant>.+?) udah berhasil"""), "out"),
+                Rule(r("""Top-?up sebesar $A ke (?<merchant>.+?) udah berhasil"""), "out", move = true),
             ),
         ),
         SourceParser(
@@ -166,9 +186,10 @@ object Parsers {
                 Rule(r("""Pembayaran $A ke (?<merchant>.+?) berhasil"""), "out"),
                 Rule(r("""Kamu bayar $A untuk (?<merchant>.+?)\.?$"""), "out"),
                 Rule(r("""Kamu terima $A dari (?<merchant>.+?)(?: via GoPay)?\.?$"""), "in"),
-                Rule(r("""Top ?Up GoPay $A berhasil"""), "in", "Top Up GoPay"),
-                Rule(r("""Top ?up $A via \S+ udah masuk"""), "in", "Top Up GoPay"),
+                Rule(r("""Top ?Up GoPay $A berhasil"""), "in", "Top Up GoPay", move = true),
+                Rule(r("""Top ?up $A via (?<other>.+?) udah masuk"""), "in", "Top Up GoPay", move = true),
                 Rule(r("""berhasil membayar $A di (?<merchant>.+?)(?: - gopay)?!?$"""), "out"),
+                Rule(r("""menerima (?<merchant>Tabungan .+?) sebanyak $A"""), "in", move = true), // dari kantong tabungan sendiri
                 Rule(r("""menerima (?<merchant>.+?) sebanyak $A"""), "in"),
             ),
         ),
@@ -177,7 +198,7 @@ object Parsers {
             listOf(
                 Rule(r("""Pembayaran ke (?<merchant>.+?) sebesar $A berhasil\.?(?: (?<date>\d{2}/\d{2}/\d{2,4}) (?<time>\d{2}[:.]\d{2}))?"""), "out"),
                 Rule(r("""Kamu menerima transfer sebesar $A dari (?<merchant>.+?)\.?$"""), "in"),
-                Rule(r("""Top ?Up OVO(?: Cash)? $A berhasil"""), "in", "Top Up OVO"),
+                Rule(r("""Top ?Up OVO(?: Cash)? $A berhasil"""), "in", "Top Up OVO", move = true),
             ),
         ),
         SourceParser(
@@ -185,7 +206,7 @@ object Parsers {
             listOf(
                 Rule(r("""Pembayaran $A ke (?<merchant>.+?) berhasil pakai DANA"""), "out"),
                 Rule(r("""Kamu dapat $A dari (?<merchant>.+?) di DANA"""), "in"),
-                Rule(r("""Isi saldo DANA $A berhasil"""), "in", "Isi Saldo DANA"),
+                Rule(r("""Isi saldo DANA $A berhasil"""), "in", "Isi Saldo DANA", move = true),
             ),
         ),
         SourceParser(
@@ -212,17 +233,17 @@ object Parsers {
                 // Struk QRIS wondr by BNI: label dan nilainya di baris terpisah.
                 Rule(
                     r("""bayar pakai QRIS[\s\S]*?\nPenerima\n(?<merchant>[^\n]+)[\s\S]*?$WONDR_WHEN[\s\S]*?\nTotal\n$A"""),
-                    "out", lines = true,
+                    "out", lines = true, account = "bni",
                 ),
                 // Top-up e-wallet dari wondr: penerima = nama akun, baris berikutnya "GoPay • 62***".
                 Rule(
-                    r("""top-up e-Wallet[\s\S]*?\nPenerima\n[^\n]+\n(?<merchant>[^\n•]+?)\s*(?:•[^\n]*)?\n[\s\S]*?$WONDR_WHEN[\s\S]*?\nNominal\n$A"""),
-                    "out", lines = true,
+                    r("""top-up e-Wallet[\s\S]*?\nPenerima\n[^\n]+\n(?<merchant>[^\n•]+?)\s*(?:•[^\n]*)?\n[\s\S]*?$WONDR_WHEN[\s\S]*?\nNominal\n$A(?:\nBiaya[^\n]*\nRp\s?(?<fee>[\d.,]+))?"""),
+                    "out", lines = true, move = true, account = "bni",
                 ),
                 // Bayar Virtual Account dari wondr: "SPinjam-RXXXX/..." -> "SPinjam".
                 Rule(
                     r("""pembayaran pakai Virtual Account[\s\S]*?\nTujuan\n(?<merchant>[^\n]+?)(?:-R[A-Z0-9]{6,}[^\n]*)?\n[\s\S]*?$WONDR_WHEN[\s\S]*?\nTotal\n$A"""),
-                    "out", lines = true,
+                    "out", lines = true, account = "bni",
                 ),
             ),
         ),
@@ -241,7 +262,9 @@ object Parsers {
     private fun run(p: SourceParser, text: String, lined: String, receivedMs: Long, zone: ZoneId): Parsed? {
         for (rule in p.rules) {
             val res = applyRule(rule, if (rule.lines) lined else text, receivedMs, zone) ?: continue
-            return res.copy(parser = p.name)
+            // Bank membayar "GOPAY TOPUP" / "DANA 0812…" = mengisi e-wallet, bukan belanja.
+            val wallet = if (res.type == "out" && !res.move && p.name !in Accounts.WALLETS) Accounts.walletPayee(res.merchant) else null
+            return if (wallet != null) res.copy(parser = p.name, move = true, other = wallet) else res.copy(parser = p.name)
         }
         return null
     }

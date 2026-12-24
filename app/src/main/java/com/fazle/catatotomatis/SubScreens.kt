@@ -88,7 +88,8 @@ fun MainActivity.pendingScreen(): View {
                     snack("1 notifikasi diabaikan") { db.restoreFailed(listOf(n.id)) }
                 }.lp(0, dp(44), 1f))
                 addView(button("Cek & catat", Btn.SOFT, heightDp = 44) {
-                    showAddSheet(prefillAmount = amount, prefillMerchant = merchant, whenMs = n.receivedAt, rawId = n.id, source = Sources.of(n.sourceApp))
+                    showAddSheet(prefillAmount = amount, prefillMerchant = merchant, whenMs = n.receivedAt, rawId = n.id, source = Sources.of(n.sourceApp),
+                        account = accountOf(n), move = Accounts.guessMove(Sources.of(n.sourceApp), n.text))
                 }.lp(0, dp(44), 1f))
             })
         })
@@ -118,7 +119,13 @@ fun MainActivity.pendingScreen(): View {
             var count = 0
             for (n in chosen) {
                 val amt = Parsers.guessAmount(n.text) ?: continue
-                val (tx, alerts) = db.addManual(amt, "out", Sources.guessMerchant(n.text), null, n.receivedAt, null, Sources.of(n.sourceApp) ?: "manual")
+                val src = Sources.of(n.sourceApp) ?: "manual"
+                val move = Accounts.guessMove(src, n.text)
+                val (tx, alerts) = if (move != null) {
+                    db.addManual(amt, if (move.first != null) "out" else "in", null, null, n.receivedAt, null, src, Tx.MOVE, move.first, move.second)
+                } else {
+                    db.addManual(amt, "out", Sources.guessMerchant(n.text), null, n.receivedAt, null, src, account = accountOf(n))
+                }
                 db.dismissFailed(n.id, tx.id)
                 notifyAlerts(alerts)
                 count++
@@ -129,6 +136,9 @@ fun MainActivity.pendingScreen(): View {
     }
     return frame
 }
+
+/** Tempat uang dari notifikasi yang belum terbaca: app-nya sendiri, atau yang disebut di email. */
+private fun accountOf(n: RawNotif): String? = Sources.of(n.sourceApp)?.takeIf { it in Accounts.ALL } ?: Accounts.find(n.text)
 
 fun MainActivity.timeLabel(ms: Long): String {
     val dt = java.time.Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
@@ -223,7 +233,7 @@ fun MainActivity.calendarScreen(): View {
     val dayTx = db.transactionsOn(calDay.toString())
     col.addView(card(padDp = 16, gapDp = 0) {
         pad(16, 14)
-        val net = dayTx.sumOf { if (it.type == "in") it.amount else -it.amount }
+        val net = dayTx.filter { !it.isMove }.sumOf { if (it.type == "in") it.amount else -it.amount }
         addView(hbox {
             pad(0, 0, 0, 6)
             addView(text(dayTitle(calDay), 16f, 700).lp(0, WRAP, 1f))
@@ -255,11 +265,13 @@ fun MainActivity.detailScreen(id: Long): View {
     var selected = t.categoryId ?: cats.last().id
     val raw = db.rawTextFor(t.id)
     val isIn = t.type == "in"
+    var account = t.account
+    var toAccount = t.toAccount
 
     val col = vbox(14) { pad(20, 6, 20, 24) }
     val headBadge = badge("", 0, 0, 52)
     fun paintBadge() {
-        val st = if (isIn) Style.cat("pemasukan") else Style.cat(cats.firstOrNull { it.id == selected }?.name)
+        val st = if (t.isMove) CatStyle("Pd", 0xFFECEFEE.toInt(), C.MUTED2) else if (isIn) Style.cat("pemasukan") else Style.cat(cats.firstOrNull { it.id == selected }?.name)
         headBadge.text = st.ini
         headBadge.setTextColor(st.fg)
         headBadge.background = round(st.bg, 26)
@@ -271,8 +283,8 @@ fun MainActivity.detailScreen(id: Long): View {
         pad(20)
         gravity = Gravity.CENTER_HORIZONTAL
         addView(headBadge.lp(dp(52), dp(52), gravity = Gravity.CENTER_HORIZONTAL))
-        addView(text(t.merchant ?: t.note ?: "Tanpa keterangan", 17f, 700).apply { gravity = Gravity.CENTER })
-        addView(text(money(t.amount, if (isIn) "+" else "−"), 32f, 800, if (isIn) C.PRIMARY else C.INK).apply { gravity = Gravity.CENTER })
+        addView(text(if (t.isMove) Moves.title(t) else t.merchant ?: t.note ?: "Tanpa keterangan", 17f, 700).apply { gravity = Gravity.CENTER })
+        addView(text(money(t.amount, if (t.isMove) "" else if (isIn) "+" else "−"), 32f, 800, if (isIn && !t.isMove) C.PRIMARY else C.INK).apply { gravity = Gravity.CENTER })
         val dt = parseTime(t.occurredAt)
         val whenText = dt?.let { "${dayTitle(it.toLocalDate()).substringAfter("Hari ini, ").substringAfter("Kemarin, ")} ${it.year} · ${hhmm(t.occurredAt)}" } ?: t.occurredAt
         val src = if (t.isManual) "dicatat manual" else "dari notifikasi ${Sources.label(t.source)}"
@@ -296,9 +308,25 @@ fun MainActivity.detailScreen(id: Long): View {
     val hintText = text("", 13f, 400, C.PRIMARY_DARK)
     hint.addView(icon(R.drawable.ic_refresh, C.PRIMARY_DARK, 16))
     hint.addView(hintText.lp(0, WRAP, 1f))
-    if (t.transfer) col.addView(text("Transaksi pinjaman: tidak dihitung ke anggaran. Kelola dari tab Aset.", 13f, 400, C.MUTED2).apply { background = round(C.CHIP_BG, 12); pad(12) })
     col.addView(card(gapDp = 10) {
-        if (t.transfer) visibility = View.GONE
+        addView(text(if (t.isMove) "Pindah uang" else "Uangnya di mana", 13f, 600))
+        if (t.isMove) {
+            addView(text("Uangnya cuma pindah tempat, jadi tidak dihitung sebagai pengeluaran atau pemasukan.", 13f, 400, C.MUTED2))
+            addView(accountRow("Dari", account) { account = it })
+            addView(accountRow("Ke", toAccount) { toAccount = it })
+        } else {
+            addView(accountRow(if (isIn) "Masuk ke" else "Pakai", account) { account = it })
+        }
+        if (!t.isLoan) addView(button(
+            if (!t.isMove) "Ini cuma pindah uang" else if (isIn) "Bukan, ini pemasukan" else "Bukan, ini pengeluaran", Btn.SECONDARY, heightDp = 44,
+        ) {
+            db.setMove(t.id, !t.isMove)
+            snack(if (t.isMove) "Sekarang dihitung lagi" else "Jadi pindah uang, tidak dihitung") { db.restoreKind(t) }
+        })
+    })
+    if (t.isLoan) col.addView(text("Transaksi pinjaman: tidak dihitung ke anggaran. Kelola dari tab Aset.", 13f, 400, C.MUTED2).apply { background = round(C.CHIP_BG, 12); pad(12) })
+    col.addView(card(gapDp = 10) {
+        if (t.transfer != 0) visibility = View.GONE
         addView(text("Kategori", 13f, 600))
         val chips = ArrayList<Pair<Long, android.widget.TextView>>()
         val wrap = vbox(8)
@@ -330,7 +358,8 @@ fun MainActivity.detailScreen(id: Long): View {
     col.addView(button("Simpan perubahan", Btn.PRIMARY, heightDp = 52) {
         val v = amountField.text.toString().filter { it.isDigit() }.toLongOrNull()
         if (v == null || v <= 0) { amountField.error = "Nominal harus lebih dari 0"; return@button }
-        notifyAlerts(db.updateTransaction(t.id, selected, v, noteField.text.toString()))
+        if (t.isMove && account == toAccount) { toast("Pilih asal dan tujuan yang berbeda"); return@button }
+        notifyAlerts(db.updateTransaction(t.id, selected.takeIf { t.transfer == 0 }, v, noteField.text.toString(), account, toAccount))
         back()
         snack("Perubahan disimpan")
     })

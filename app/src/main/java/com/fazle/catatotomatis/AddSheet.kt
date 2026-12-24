@@ -15,17 +15,39 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+/** Tempat uang yang bisa dipilih: yang sudah dipakai dulu, lalu sisanya. */
+fun MainActivity.accountOptions(): List<String> =
+    (db.assets().mapNotNull { it.account } + db.usedAccounts() + Accounts.CASH + Accounts.ALL).distinct()
+
+/** Baris pilihan tempat uang yang bisa digeser; "Tidak dipilih" = null. */
+fun MainActivity.accountRow(label: String, selected: String?, onPick: (String?) -> Unit): View = hbox(8) {
+    val chips = ArrayList<Pair<String?, TextView>>()
+    val row = hbox(8)
+    for (a in listOf(selected, null).distinct() + accountOptions().filter { it != selected }) {
+        val name = a?.let { Sources.label(it) } ?: "Tidak dipilih"
+        val c = chip(name, a == selected) {}.apply { contentDescription = "$label $name" }
+        c.setOnClickListener { chips.forEach { (id, v) -> styleChip(v, id == a) }; onPick(a) }
+        chips += a to c
+        row.addView(c.lp(WRAP, dp(36)))
+    }
+    addView(text(label, 13f, 600, C.MUTED2).lp(dp(66), WRAP))
+    addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) }.lp(0, WRAP, 1f))
+}
+
 /**
  * Lembar "Tambah transaksi": kalkulator keypad, saran merchant, kategori, tanggal.
  * rawId: notifikasi antrean yang sedang dikonfirmasi (ditandai beres setelah disimpan).
  */
 fun MainActivity.showAddSheet(
     prefillAmount: Long? = null, prefillMerchant: String? = null, whenMs: Long = System.currentTimeMillis(),
-    rawId: Long? = null, source: String? = null,
+    rawId: Long? = null, source: String? = null, account: String? = prefs.lastAccount, move: Pair<String?, String?>? = null,
 ) {
     val dialog = Dialog(this)
     val cats = db.categories()
-    var type = "out"
+    var type = if (move != null) "move" else "out" // out | in | move (pindah uang)
+    var acc = account
+    var moveFrom = if (move != null) move.first else account
+    var moveTo = move?.second
     var expr = prefillAmount?.toString() ?: ""
     var catId: Long? = null // null = otomatis dari merchant
     var occurred = whenMs
@@ -36,6 +58,9 @@ fun MainActivity.showAddSheet(
     val dateView = text("", 13f, 600)
     val outBtn = text("Keluar", 14f, 700).apply { gravity = Gravity.CENTER }
     val inBtn = text("Masuk", 14f, 700).apply { gravity = Gravity.CENTER }
+    val moveBtn = text("Pindah", 14f, 700).apply { gravity = Gravity.CENTER }
+    val plainOnly = ArrayList<View>() // disembunyikan saat "Pindah"
+    val accountHost = vbox(8)
     val catChips = ArrayList<Pair<Long?, TextView>>()
     val eqKey = text("C", 20f, 700).apply { gravity = Gravity.CENTER }
 
@@ -56,11 +81,21 @@ fun MainActivity.showAddSheet(
     }
 
     fun paintType() {
-        for ((v, t) in listOf(outBtn to "out", inBtn to "in")) {
+        for ((v, t) in listOf(outBtn to "out", inBtn to "in", moveBtn to "move")) {
             val on = type == t
             v.background = ripple(round(if (on) C.SURFACE else 0, 10), 10)
             v.elevation = if (on) dp(1).toFloat() else 0f
             v.setTextColor(if (on) (if (t == "in") C.PRIMARY else C.INK) else C.MUTED)
+            v.isSelected = on
+        }
+        plainOnly.forEach { it.visibility = if (type == "move") View.GONE else View.VISIBLE }
+        accountHost.removeAllViews()
+        if (type == "move") {
+            accountHost.addView(accountRow("Dari", moveFrom) { moveFrom = it })
+            accountHost.addView(accountRow("Ke", moveTo) { moveTo = it })
+            accountHost.addView(text("Cuma pindah tempat, tidak dihitung sebagai pengeluaran.", 12f, 400, C.MUTED))
+        } else {
+            accountHost.addView(accountRow(if (type == "in") "Masuk ke" else "Pakai", acc) { acc = it })
         }
     }
     fun paintAmount() {
@@ -83,11 +118,18 @@ fun MainActivity.showAddSheet(
     fun save() {
         val amount = Calc.evalExpr(expr)
         if (amount <= 0) { toast("Masukkan nominal lebih dari 0"); return }
-        val (tx, alerts) = db.addManual(amount, type, merchant.text.toString().trim(), catId, occurred, note.text.toString(), source ?: "manual")
+        val (tx, alerts) = if (type == "move") {
+            if (moveFrom == null && moveTo == null) { toast("Pilih uangnya pindah dari mana atau ke mana"); return }
+            if (moveFrom == moveTo) { toast("Asal dan tujuannya sama"); return }
+            db.addManual(amount, if (moveFrom != null) "out" else "in", null, null, occurred, note.text.toString(), source ?: "manual", Tx.MOVE, moveFrom, moveTo)
+        } else {
+            if (rawId == null) prefs.lastAccount = acc
+            db.addManual(amount, type, merchant.text.toString().trim(), catId, occurred, note.text.toString(), source ?: "manual", account = acc)
+        }
         rawId?.let { db.dismissFailed(it, tx.id) }
         notifyAlerts(alerts)
         dialog.dismiss()
-        snack("${if (type == "in") "Pemasukan" else "Pengeluaran"} ${money(amount)} dicatat") { db.deleteTransaction(tx.id) }
+        snack("${when (type) { "in" -> "Pemasukan"; "move" -> "Pindah uang"; else -> "Pengeluaran" }} ${money(amount)} dicatat") { db.deleteTransaction(tx.id) }
     }
 
     fun press(k: String) {
@@ -112,14 +154,16 @@ fun MainActivity.showAddSheet(
         addView(View(context).apply { background = round(0xFFC5CFCB.toInt(), 2) }.lp(dp(36), dp(4), gravity = Gravity.CENTER_HORIZONTAL))
         // judul + toggle
         addView(hbox(10) {
-            addView(text(if (rawId != null) "Cek & catat" else "Tambah transaksi", 18f, 800).lp(0, WRAP, 1f))
+            addView(text(if (rawId != null) "Cek & catat" else "Tambah", 18f, 800).lp(0, WRAP, 1f))
             addView(hbox(0) {
                 background = round(0xFFE6EBE9.toInt(), 12)
                 pad(3)
                 outBtn.setOnClickListener { type = "out"; paintType(); paintAmount() }
                 inBtn.setOnClickListener { type = "in"; paintType(); paintAmount() }
-                addView(outBtn.lp(dp(74), dp(36)))
-                addView(inBtn.lp(dp(74), dp(36)))
+                moveBtn.setOnClickListener { type = "move"; paintType(); paintAmount() }
+                addView(outBtn.lp(dp(70), dp(36)))
+                addView(inBtn.lp(dp(70), dp(36)))
+                addView(moveBtn.lp(dp(70), dp(36)))
             })
             addView(iconButton(R.drawable.ic_close, "Tutup") { dialog.dismiss() })
         })
@@ -132,6 +176,7 @@ fun MainActivity.showAddSheet(
         })
         // merchant + saran
         addView(merchant.lp(MATCH, dp(48)))
+        plainOnly += merchant
         val tops = db.topMerchants(8)
         if (tops.isNotEmpty()) {
             val row = hbox(8)
@@ -146,7 +191,7 @@ fun MainActivity.showAddSheet(
                     }
                 }.lp(WRAP, dp(34)))
             }
-            addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+            addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row); plainOnly += this })
         }
         // kategori
         val catRow = hbox(8)
@@ -157,7 +202,8 @@ fun MainActivity.showAddSheet(
             catChips += id to c
             catRow.addView(c.lp(WRAP, dp(36)))
         }
-        addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(catRow) })
+        addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(catRow); plainOnly += this })
+        addView(accountHost)
         // tanggal + catatan
         addView(hbox(8) {
             addView(hbox(6) {

@@ -178,8 +178,8 @@ class LogicTest {
     @Test
     fun formatGopayBniDanStrukEmailWondr() {
         fun p(pkg: String, t: String) = Parsers.parse(pkg, t, 1796551200000L, wib)
-        p("com.gojek.gopay", "GoPay. Hore, kamu berhasil membayar Rp20.800 di Warung Contoh - gopay!")!!.let {
-            assertEquals(20800L, it.amount); assertEquals("out", it.type); assertEquals("Warung Contoh", it.merchant)
+        p("com.gojek.gopay", "GoPay. Hore, kamu berhasil membayar Rp12.500 di Warung Contoh - gopay!")!!.let {
+            assertEquals(12500L, it.amount); assertEquals("out", it.type); assertEquals("Warung Contoh", it.merchant)
         }
         p("com.gojek.gopay", "Top up berhasil. Top up Rp20.000 via BNI udah masuk.")!!.let {
             assertEquals(20000L, it.amount); assertEquals("in", it.type)
@@ -212,20 +212,108 @@ class LogicTest {
         p(listOf(
             "wondr. Top-up berhasil!", "Kamu baru aja top-up e-Wallet dengan detail sebagai berikut:",
             "Penerima", "BUDI CONTOH", "GoPay • 62*******0000", "Sumber dana", "BUDI CONTOH",
-            "Tanggal & waktu top-up", "Tanggal", "15 Desember 2026", "Waktu", "16:49:25 WIB",
-            "Detail top-up", "Nominal", "Rp62.000", "Biaya transaksi", "Rp1.000", "Total", "Rp63.000",
+            "Tanggal & waktu top-up", "Tanggal", "5 Desember 2026", "Waktu", "08:30:15 WIB",
+            "Detail top-up", "Nominal", "Rp40.000", "Biaya transaksi", "Rp1.000", "Total", "Rp41.000",
         ))!!.let {
-            assertEquals(62000L, it.amount); assertEquals("out", it.type); assertEquals("GoPay", it.merchant)
-            assertEquals("2026-12-15T16:49:25+07:00", it.occurredAt)
+            assertEquals(40000L, it.amount); assertEquals("out", it.type); assertEquals("GoPay", it.merchant)
+            assertEquals("2026-12-05T08:30:15+07:00", it.occurredAt)
         }
         p(listOf(
             "wondr. Transaksi berhasil!", "Kamu baru aja melakukan pembayaran pakai Virtual Account dengan detail sebagai berikut:",
             "Tujuan", "PinjamContoh-RXXXXXXXXXXXX/cXXXXt", "1234567890", "Sumber dana", "BUDI CONTOH",
-            "Tanggal & waktu transaksi", "Tanggal", "14-Des-2026", "Waktu", "10:05 WIB",
+            "Tanggal & waktu transaksi", "Tanggal", "04-Des-2026", "Waktu", "10:05 WIB",
             "Detail transaksi", "Nominal", "Rp150.000", "Biaya admin", "Rp0", "Total", "Rp150.000",
         ))!!.let {
             assertEquals(150000L, it.amount); assertEquals("PinjamContoh", it.merchant)
-            assertEquals("2026-12-14T10:05:00+07:00", it.occurredAt)
+            assertEquals("2026-12-04T10:05:00+07:00", it.occurredAt)
         }
+    }
+
+    // ---------------- pindah uang & tempat uang ----------------
+    private var nextId = 1L
+    private fun tx(p: Parsed): Tx {
+        val (from, to) = p.sides
+        val t = Tx(nextId++, p.amount, p.type, p.merchant, 1, "makan", p.occurredAt, p.parser, null, false,
+            account = if (p.move) from else p.self, seen = setOf(p.parser))
+        return if (p.move) Moves.asMove(t, from, to) else t
+    }
+
+    private fun news(parser: String, type: String, min: Int, move: Boolean = false, other: String? = null, account: String? = null, amount: Long = 40000) =
+        Parsed(parser, amount, type, null, "2026-12-05T08:%02d:00+07:00".format(min), move, other, account)
+
+    @Test
+    fun topUpDikenaliSebagaiPindahUang() {
+        fun p(pkg: String, t: String) = Parsers.parse(pkg, t, 1796551200000L, wib)!!
+        p("com.gojek.gopay", "Top up berhasil. Top up Rp20.000 via BNI udah masuk.").let { assertTrue(it.move); assertEquals("bni" to "gopay", it.sides) }
+        p("com.gojek.gopay", "GoPay. Anda telah menerima Tabungan by Jago sebanyak Rp15.000.").let { assertTrue(it.move); assertEquals("jago" to "gopay", it.sides) }
+        p("com.gojek.gopay", "GoPay. Anda telah menerima BUDI CONTOH sebanyak Rp15.000.").let { assertFalse(it.move) }
+        p("id.bni.wondr", "Top-up kamu berhasil!. Top-up sebesar Rp20.000 ke BUDI CONTOH udah berhasil.").let { assertTrue(it.move); assertEquals("bni" to null, it.sides) }
+        p("com.bca", "m-BCA: Pembayaran GOPAY TOPUP Rp50.000 BERHASIL pada 08/12/2026 10:00").let { assertTrue(it.move); assertEquals("bca" to "gopay", it.sides) }
+        assertFalse(p("com.bca", "m-BCA: Pembayaran TOKO CONTOH Rp50.000 BERHASIL pada 08/12/2026 10:00").move)
+        val email = listOf(
+            "wondr. Top-up berhasil!", "Kamu baru aja top-up e-Wallet dengan detail sebagai berikut:", "Penerima", "BUDI CONTOH", "GoPay • 62*******0000",
+            "Sumber dana", "BUDI CONTOH", "Tanggal & waktu top-up", "Tanggal", "5 Desember 2026", "Waktu", "08:30:15 WIB",
+            "Detail top-up", "Nominal", "Rp40.000", "Biaya transaksi", "Rp1.000", "Total", "Rp41.000",
+        )
+        p("com.google.android.gm", email.joinToString("\n")).let { assertTrue(it.move); assertEquals("bni" to "gopay", it.sides); assertEquals(1000L, it.fee) }
+        assertEquals(0L, p("com.google.android.gm", email.joinToString("\n").replace("Rp1.000", "Rp0")).fee)
+        assertNull(Accounts.walletPayee("SUMBANGAN DANA SOSIAL"))
+        assertNull(Accounts.find("pencairan dana ke kamu"))
+        assertEquals("seabank" to "ovo", Accounts.guessMove("seabank", "Top up OVO Rp50.000 berhasil"))
+        assertEquals("jago" to "tunai", Accounts.guessMove("jago", "Tarik tunai Rp100.000 berhasil"))
+        assertNull(Accounts.guessMove("jago", "Bayar Rp100.000 berhasil"))
+    }
+
+    @Test
+    fun tigaKabarTopUpJadiSatuPindahUang() {
+        val bni = news("bni", "out", 49, move = true)
+        val email = news("email", "out", 49, move = true, other = "gopay", account = "bni")
+        val gopay = news("gopay", "in", 50, move = true)
+        for (order in listOf(listOf(bni, email, gopay), listOf(gopay, bni, email), listOf(email, gopay, bni), listOf(gopay, email, bni))) {
+            var t = tx(order[0])
+            for (p in order.drop(1)) { assertTrue(Moves.same(t, p)); t = Moves.merge(t, p) }
+            assertTrue(t.isMove); assertEquals("bni" to "gopay", Moves.sides(t)); assertEquals("BNI wondr → GoPay", Moves.title(t))
+            assertNull(t.categoryId)
+            assertFalse(Moves.same(t, bni)) // top-up kedua dengan nominal sama = perpindahan baru
+        }
+    }
+
+    @Test
+    fun transaksiBiasaTidakIkutDisatukan() {
+        val belanja = tx(news("bni", "out", 10))
+        assertFalse(Moves.same(belanja, news("bni", "out", 11)))
+        assertFalse(Moves.same(belanja, news("gopay", "out", 10)))                       // dua belanja di tempat berbeda
+        assertTrue(Moves.same(belanja, news("email", "out", 12, account = "bni")))       // struk email belanja yang sama
+        assertFalse(Moves.merge(belanja, news("email", "out", 12, account = "bni")).isMove)
+        assertFalse(Moves.same(belanja, news("gopay", "in", 20, move = true)))           // terlalu jauh waktunya
+        assertFalse(Moves.same(belanja, news("gopay", "in", 11, move = true, other = "bca"))) // top-up dari bank lain
+        assertFalse(Moves.same(belanja, news("gopay", "in", 11, amount = 5000)))
+        // transfer antar rekening sendiri: keluar & masuk hampir bersamaan
+        assertEquals("bni" to "gopay", Moves.sides(Moves.merge(belanja, news("gopay", "in", 11).also { assertTrue(Moves.same(belanja, it)) })))
+    }
+
+    @Test
+    fun riwayatLamaDirapikan() {
+        fun old(p: Parsed) = tx(p.copy(move = false)) to p
+        val rows = listOf(
+            old(news("bni", "out", 10, move = true)), old(news("gopay", "in", 11, move = true)), // top-up lama yang tercatat dua kali
+            old(news("gopay", "out", 30)), old(news("bca", "in", 30)),                               // bukan top-up: jangan disentuh
+        )
+        val (changed, merged) = Moves.tidy(rows)
+        assertEquals("bni" to "gopay", Moves.sides(changed.single()))
+        assertEquals(mapOf(rows[1].first.id to rows[0].first.id), merged)
+    }
+
+    @Test
+    fun saldoIkutTransaksiSetelahDiisi() {
+        val day = java.time.LocalDate.parse("2026-12-10")
+        val a = Asset(1, "ewallet", "GoPay", true, true, listOf(AssetValue(1, 1, 100_000, "2026-12-08", atMs = 1000)), "gopay", listOf(
+            Flow("2026-12-08", 900, -40_000), // sebelum saldo diisi: sudah termasuk
+            Flow("2026-12-09", 2000, 40_000), Flow("2026-12-10", 3000, -20_000),
+        ))
+        assertEquals(120_000L, a.value)
+        assertEquals(140_000L, Wealth.assetValueAt(a, day.minusDays(1)))
+        assertEquals(0L, Wealth.assetValueAt(a, day.minusDays(5)))
+        assertEquals(120_000L, Wealth.snapshot(listOf(a), emptyList(), day).net)
     }
 }

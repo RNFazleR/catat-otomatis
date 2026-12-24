@@ -16,6 +16,11 @@ class Prefs(ctx: Context) {
     var txNotif: Boolean get() = bool("tx_notif", true); set(v) = put("tx_notif", v)
     var setupSeen: Boolean get() = bool("setup_seen", false); set(v) = put("setup_seen", v)
 
+    /** Tempat uang yang terakhir dipilih saat mencatat manual. */
+    var lastAccount: String?
+        get() = sp.getString("last_account", null)
+        set(v) = sp.edit().putString("last_account", v).apply()
+
     /** Nama parser (mis. "dana") yang notifikasinya tidak dibaca. */
     var disabledSources: Set<String>
         get() = sp.getStringSet("disabled_sources", emptySet())!!.toSet()

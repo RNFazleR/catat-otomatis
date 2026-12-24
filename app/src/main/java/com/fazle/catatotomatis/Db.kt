@@ -23,9 +23,22 @@ data class Tx(
     val source: String?,
     val note: String?,
     val isManual: Boolean,
-    /** Uang pinjaman/bayar hutang: tampil di daftar, tapi tidak dihitung ke anggaran & ringkasan. */
-    val transfer: Boolean = false,
-)
+    /** 0 = biasa. LOAN (pinjaman/bayar hutang) & MOVE (pindah uang sendiri) tampil di daftar tapi tidak dihitung ke anggaran & ringkasan. */
+    val transfer: Int = 0,
+    /** Tempat uangnya, mis. "bni". Untuk pindah uang: asalnya, dan toAccount tujuannya. */
+    val account: String? = null,
+    val toAccount: String? = null,
+    /** Pengirim kabar yang sudah masuk ke transaksi ini, mis. {bni, email, gopay}. */
+    val seen: Set<String> = emptySet(),
+) {
+    val isLoan get() = transfer == LOAN
+    val isMove get() = transfer == MOVE
+
+    companion object {
+        const val LOAN = 1
+        const val MOVE = 2
+    }
+}
 
 data class RawNotif(val id: Long, val sourceApp: String, val text: String, val receivedAt: Long)
 
@@ -58,16 +71,19 @@ data class Monthly(
     val categories: List<CategoryTotal>,
 )
 
-data class ProcessResult(val tx: Tx?, val duplicate: Boolean, val alerts: List<Alert>)
+/** merged = kabar kedua yang melengkapi transaksi lama (tx = hasilnya). */
+data class ProcessResult(val tx: Tx?, val duplicate: Boolean, val alerts: List<Alert>, val merged: Boolean = false)
 
 private fun toTx(c: Cursor) = Tx(
     id = c.getLong(0), amount = c.getLong(1), type = c.getString(2), merchant = c.getString(3),
     categoryId = if (c.isNull(4)) null else c.getLong(4), categoryName = c.getString(5), occurredAt = c.getString(6),
-    source = c.getString(7), note = c.getString(8), isManual = c.getInt(9) == 1, transfer = c.getInt(10) == 1,
+    source = c.getString(7), note = c.getString(8), isManual = c.getInt(9) == 1, transfer = c.getInt(10),
+    account = c.getString(11), toAccount = c.getString(12),
+    seen = (c.getString(13) ?: c.getString(7)).orEmpty().split(",").filter { it.isNotEmpty() }.toSet(),
 )
 
 /** Database lokal SQLite. Logika sama dengan backend (lihat src/ di proyek backend). */
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", null, 2) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", null, 3) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -104,6 +120,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         )
 
         createV2(db)
+        createV3(db)
 
         val now = now()
         for (name in Categorizer.DEFAULT_CATEGORIES) {
@@ -121,6 +138,47 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createV2(db)
+        if (oldVersion < 3) { createV3(db); fillV3(db) }
+    }
+
+    /** v3: tempat uang per transaksi & aset, dan pindah uang (transfer = 2). */
+    private fun createV3(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE transactions ADD COLUMN account TEXT")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN to_account TEXT")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN seen TEXT")
+        db.execSQL("ALTER TABLE assets ADD COLUMN account TEXT")
+    }
+
+    /** Isi kolom v3 dari data lama: tempat uang dari sumbernya, top-up lama jadi pindah uang, aset bernama bank/e-wallet dihubungkan. */
+    private fun fillV3(db: SQLiteDatabase) {
+        val known = Accounts.ALL.joinToString(",") { "'$it'" }
+        db.execSQL("UPDATE transactions SET account = source WHERE source IN ($known)")
+        db.execSQL("UPDATE transactions SET account = 'bni' WHERE source = 'email' AND id IN (SELECT transaction_id FROM raw_notifications WHERE text LIKE '%wondr%')")
+        val rows = ArrayList<Pair<Tx, Parsed>>()
+        db.rawQuery(
+            """SELECT t.id, t.amount, t.type, t.merchant, t.category_id, NULL, t.occurred_at, t.source, t.note, t.is_manual, t.transfer, t.account, t.to_account, t.seen,
+            r.source_app, r.text, r.received_at FROM transactions t JOIN raw_notifications r ON r.id = (SELECT MAX(id) FROM raw_notifications WHERE transaction_id = t.id)
+            WHERE t.is_manual = 0 AND t.transfer = 0 ORDER BY t.occurred_at, t.id""", null,
+        ).use { c -> while (c.moveToNext()) Parsers.parse(c.getString(14), c.getString(15), c.getLong(16))?.let { rows += toTx(c) to it } }
+        val (changed, merged) = Moves.tidy(rows)
+        for (t in changed) saveMove(db, t)
+        for ((old, into) in merged) {
+            db.execSQL("UPDATE raw_notifications SET transaction_id = ? WHERE transaction_id = ?", arrayOf(into, old))
+            db.delete("transactions", "id = ?", arrayOf(old.toString()))
+        }
+        val taken = HashSet<String>()
+        db.rawQuery("SELECT id, name FROM assets WHERE kind IN ('tabungan', 'ewallet') ORDER BY id", null).use { c ->
+            while (c.moveToNext()) Accounts.find(c.getString(1))?.takeIf { taken.add(it) }?.let {
+                db.execSQL("UPDATE assets SET account = ? WHERE id = ?", arrayOf(it, c.getLong(0)))
+            }
+        }
+    }
+
+    private fun saveMove(db: SQLiteDatabase, t: Tx) {
+        db.execSQL(
+            "UPDATE transactions SET transfer = ?, type = ?, category_id = ?, account = ?, to_account = ?, seen = ?, updated_at = ? WHERE id = ?",
+            arrayOf(t.transfer, t.type, t.categoryId, t.account, t.toAccount, t.seen.joinToString(",").ifEmpty { null }, now(), t.id),
+        )
     }
 
     /** v2: hutang/piutang, aset, dan penanda transaksi pinjaman. */
@@ -200,17 +258,26 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
             pkg, text, receivedMs.toString(), HANDLED_WINDOW_MS.toString(),
         ) { it.getLong(0) to it.getString(1) }
         if (prior.any { it.second != "failed" }) return ProcessResult(null, true, emptyList())
-        // Satu transaksi bisa datang dua kali: notifikasi app bank DAN email struknya. Nominal & jenis sama dalam 15 menit = sama.
+        // Satu transaksi bisa dikabarkan beberapa kali: app bank, email struknya, dan (untuk top-up) app e-wallet-nya.
         val twin = query(
-            "$TX_SELECT WHERE t.amount = ? AND t.type = ? AND t.is_manual = 0 AND ((t.source = 'email') != (? = 'email'))" +
-                " AND ABS(julianday(t.occurred_at) - julianday(?)) * 1440 < 15",
-            parsed.amount.toString(), parsed.type, parsed.parser, parsed.occurredAt, mapper = ::toTx,
-        ).firstOrNull()
-        if (twin != null) return ProcessResult(twin, true, emptyList())
+            "$TX_SELECT WHERE t.amount = ? AND t.is_manual = 0 AND ABS(julianday(t.occurred_at) - julianday(?)) * 1440 < 16 ORDER BY t.occurred_at, t.id",
+            parsed.amount.toString(), parsed.occurredAt, mapper = ::toTx,
+        ).firstOrNull { Moves.same(it, parsed) }
+        if (twin != null) {
+            val full = Moves.merge(twin, parsed)
+            saveMove(db, full)
+            prior.forEach { db.delete("raw_notifications", "id = ?", arrayOf(it.first.toString())) }
+            val alerts = if (full.isMove) addFee(full, parsed) else emptyList()
+            changed()
+            return ProcessResult(full, true, alerts, merged = full.copy(seen = twin.seen) != twin)
+        }
         val ts = now()
         val values = ContentValues().apply {
             put("amount", parsed.amount); put("type", parsed.type); put("merchant", parsed.merchant)
-            put("category_id", categorize(parsed.merchant)); put("occurred_at", parsed.occurredAt)
+            val (from, to) = parsed.sides
+            put("category_id", if (parsed.move) null else categorize(parsed.merchant)); put("occurred_at", parsed.occurredAt)
+            put("transfer", if (parsed.move) Tx.MOVE else 0)
+            put("account", if (parsed.move) from else parsed.self); put("to_account", if (parsed.move) to else null)
             put("source", parsed.parser); put("raw_hash", hash); put("is_manual", 0); put("created_at", ts); put("updated_at", ts)
         }
         val inserted = db.insertWithOnConflict("transactions", null, values, SQLiteDatabase.CONFLICT_IGNORE)
@@ -222,9 +289,21 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
                 put("source_app", pkg); put("text", text); put("received_at", receivedMs); put("parse_status", "ok"); put("transaction_id", tx.id)
             })
         }
-        val alerts = if (duplicate) emptyList() else evaluateAlerts(tx)
+        val alerts = if (duplicate) emptyList() else if (tx.isMove) addFee(tx, parsed) else evaluateAlerts(tx)
         if (!duplicate) changed()
         return ProcessResult(tx, duplicate, alerts)
+    }
+
+    /** Biaya top-up tetap pengeluaran: dicatat terpisah, sekali per perpindahan. */
+    private fun addFee(move: Tx, p: Parsed): List<Alert> {
+        if (p.fee <= 0) return emptyList()
+        val ts = now()
+        val id = writableDatabase.insertWithOnConflict("transactions", null, ContentValues().apply {
+            put("amount", p.fee); put("type", "out"); put("merchant", "Biaya top-up"); put("category_id", categorize("Biaya top-up"))
+            put("occurred_at", move.occurredAt); put("source", p.parser); put("account", p.self); put("raw_hash", "fee|${move.id}")
+            put("is_manual", 0); put("created_at", ts); put("updated_at", ts)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+        return if (id == -1L) emptyList() else evaluateAlerts(transaction(id)!!)
     }
 
     fun failedNotifications(): List<RawNotif> =
@@ -254,18 +333,19 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
     fun rawTextFor(txId: Long): String? =
         query("SELECT text FROM raw_notifications WHERE transaction_id = ? ORDER BY id DESC LIMIT 1", txId.toString()) { it.getString(0) }.firstOrNull()
 
-    /** filter: semua | keluar | masuk | manual. q mencari merchant, catatan, atau nama kategori. */
+    /** filter: semua | keluar | masuk | pindah | manual. q mencari merchant, catatan, kategori, atau tempat uang. */
     fun searchTransactions(month: String, q: String, filter: String): List<Tx> {
         val where = StringBuilder("WHERE substr(t.occurred_at, 1, 7) = ?")
         val args = arrayListOf(month)
         when (filter) {
-            "keluar" -> where.append(" AND t.type = 'out'")
-            "masuk" -> where.append(" AND t.type = 'in'")
+            "keluar" -> where.append(" AND t.type = 'out' AND t.transfer != ${Tx.MOVE}")
+            "masuk" -> where.append(" AND t.type = 'in' AND t.transfer != ${Tx.MOVE}")
+            "pindah" -> where.append(" AND t.transfer = ${Tx.MOVE}")
             "manual" -> where.append(" AND t.is_manual = 1")
         }
         if (q.isNotBlank()) {
-            where.append(" AND (t.merchant LIKE ? OR t.note LIKE ? OR c.name LIKE ?)")
-            repeat(3) { args += "%${q.trim()}%" }
+            where.append(" AND (t.merchant LIKE ? OR t.note LIKE ? OR c.name LIKE ? OR t.account LIKE ? OR t.to_account LIKE ?)")
+            repeat(5) { args += "%${q.trim()}%" }
         }
         return query("$TX_SELECT $where ORDER BY t.occurred_at DESC, t.id DESC LIMIT 500", *args.toTypedArray(), mapper = ::toTx)
     }
@@ -305,17 +385,31 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
 
     fun transaction(id: Long): Tx? = query("$TX_SELECT WHERE t.id = ?", id.toString(), mapper = ::toTx).firstOrNull()
 
-    /** Ubah transaksi. Kategori berubah -> aturan learned untuk merchant yang sama. */
+    /** Ubah transaksi. Kategori berubah -> aturan learned untuk merchant yang sama. categoryId null = tidak diubah (pinjaman/pindah uang). */
     @Synchronized
-    fun updateTransaction(id: Long, categoryId: Long, amount: Long, note: String?): List<Alert> {
+    fun updateTransaction(id: Long, categoryId: Long?, amount: Long, note: String?, account: String?, toAccount: String?): List<Alert> {
         val before = transaction(id) ?: return emptyList()
         writableDatabase.execSQL(
-            "UPDATE transactions SET category_id = ?, amount = ?, note = ?, updated_at = ? WHERE id = ?",
-            arrayOf(categoryId, amount, note?.ifBlank { null }, now(), id),
+            "UPDATE transactions SET category_id = ?, amount = ?, note = ?, account = ?, to_account = ?, updated_at = ? WHERE id = ?",
+            arrayOf(categoryId ?: before.categoryId, amount, note?.ifBlank { null }, account, toAccount, now(), id),
         )
-        if (before.categoryId != categoryId) upsertLearned(before.merchant, categoryId)
+        if (categoryId != null && before.categoryId != categoryId) upsertLearned(before.merchant, categoryId)
         changed()
         return transaction(id)?.let { evaluateAlerts(it) } ?: emptyList()
+    }
+
+    /** Tandai sebagai pindah uang, atau balikkan jadi pengeluaran/pemasukan biasa. */
+    fun setMove(id: Long, on: Boolean) {
+        val t = transaction(id) ?: return
+        val (from, to) = Moves.sides(t)
+        saveMove(writableDatabase, if (on) Moves.asMove(t, from, to) else t.copy(transfer = 0, categoryId = categorize(t.merchant), account = if (t.type == "out") from ?: to else to ?: from, toAccount = null))
+        changed()
+    }
+
+    /** Batalkan perubahan jenis: kembalikan persis seperti semula. */
+    fun restoreKind(t: Tx) {
+        saveMove(writableDatabase, t)
+        changed()
     }
 
     fun deleteTransaction(id: Long) {
@@ -326,13 +420,13 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
     @Synchronized
     fun addManual(
         amount: Long, type: String, merchant: String?, categoryId: Long?, occurredMs: Long, note: String?, source: String = "manual",
-        transfer: Boolean = false,
+        transfer: Int = 0, account: String? = null, toAccount: String? = null,
     ): Pair<Tx, List<Alert>> {
         val ts = now()
         val id = writableDatabase.insertOrThrow("transactions", null, ContentValues().apply {
             put("amount", amount); put("type", type); put("merchant", merchant?.ifBlank { null })
-            put("category_id", if (transfer) null else categoryId ?: categorize(merchant)); put("occurred_at", Parsers.toLocalIso(occurredMs))
-            put("transfer", if (transfer) 1 else 0)
+            put("category_id", if (transfer != 0) null else categoryId ?: categorize(merchant)); put("occurred_at", Parsers.toLocalIso(occurredMs))
+            put("transfer", transfer); put("account", account); put("to_account", toAccount)
             put("source", source); put("note", note?.ifBlank { null }); put("is_manual", if (source == "manual") 1 else 0)
             put("created_at", ts); put("updated_at", ts)
         })
@@ -376,7 +470,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
 
     /** Catat alert untuk ambang yang baru terlewati. Mengembalikan alert baru saja. */
     private fun evaluateAlerts(tx: Tx): List<Alert> {
-        if (tx.type != "out" || tx.transfer) return emptyList()
+        if (tx.type != "out" || tx.transfer != 0) return emptyList()
         val month = tx.occurredAt.take(7)
         val created = mutableListOf<Alert>()
         for (u in budgetUsage(month).filter { it.categoryId == null || it.categoryId == tx.categoryId }) {
@@ -427,10 +521,10 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
 
     // ---------------- Ekspor ----------------
     fun exportCsv(): String {
-        val cols = listOf("id", "occurred_at", "type", "amount", "merchant", "category", "source", "note", "is_manual", "is_loan")
+        val cols = listOf("id", "occurred_at", "type", "amount", "merchant", "category", "source", "note", "is_manual", "is_loan", "is_move", "account", "to_account")
         val sb = StringBuilder(cols.joinToString(",")).append("\r\n")
         for (t in query("$TX_SELECT ORDER BY t.occurred_at, t.id", mapper = ::toTx)) {
-            val row = listOf(t.id, t.occurredAt, t.type, t.amount, t.merchant, t.categoryName, t.source, t.note, if (t.isManual) 1 else 0, if (t.transfer) 1 else 0)
+            val row = listOf(t.id, t.occurredAt, t.type, t.amount, t.merchant, t.categoryName, t.source, t.note, if (t.isManual) 1 else 0, if (t.isLoan) 1 else 0, if (t.isMove) 1 else 0, t.account, t.toAccount)
             sb.append(row.joinToString(",") { Calc.csv(it) }).append("\r\n")
         }
         return sb.toString()
@@ -458,7 +552,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         val ts = now()
         val txId = if (recordTx) addManual(
             amount, if (kind == "hutang") "in" else "out", if (kind == "hutang") "Pinjam dari $person" else "Pinjamkan ke $person",
-            null, System.currentTimeMillis(), note, transfer = true,
+            null, System.currentTimeMillis(), note, transfer = Tx.LOAN,
         ).first.id else null
         val id = writableDatabase.insertOrThrow("debts", null, ContentValues().apply {
             put("kind", kind); put("person", person.trim()); put("amount", amount); put("start_date", java.time.LocalDate.now().toString())
@@ -488,7 +582,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         val d = debt(debtId) ?: error("pinjaman tidak ada")
         val txId = if (recordTx) addManual(
             amount, if (d.isHutang) "out" else "in", if (d.isHutang) "Bayar hutang ke ${d.person}" else "Terima cicilan dari ${d.person}",
-            null, System.currentTimeMillis(), null, transfer = true,
+            null, System.currentTimeMillis(), null, transfer = Tx.LOAN,
         ).first.id else null
         val id = writableDatabase.insertOrThrow("debt_payments", null, ContentValues().apply {
             put("debt_id", debtId); put("amount", amount); put("paid_date", java.time.LocalDate.now().toString()); put("tx_id", txId); put("created_at", now())
@@ -517,27 +611,44 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
 
     // ---------------- Aset ----------------
     fun assets(): List<Asset> {
-        val vals = query("SELECT id, asset_id, value, recorded_date FROM asset_values ORDER BY recorded_date, id") {
-            AssetValue(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3))
+        val vals = query("SELECT id, asset_id, value, recorded_date, created_at FROM asset_values ORDER BY recorded_date, id") {
+            AssetValue(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3), Instant.parse(it.getString(4)).toEpochMilli())
         }.groupBy { it.assetId }
-        return query("SELECT id, kind, name, include_in_net, remind FROM assets ORDER BY id") {
+        val flows = flows()
+        return query("SELECT id, kind, name, include_in_net, remind, account FROM assets ORDER BY id") {
             val id = it.getLong(0)
-            Asset(id, it.getString(1), it.getString(2), it.getInt(3) == 1, it.getInt(4) == 1, vals[id].orEmpty())
+            val account = it.getString(5)
+            Asset(id, it.getString(1), it.getString(2), it.getInt(3) == 1, it.getInt(4) == 1, vals[id].orEmpty(), account, flows[account].orEmpty())
         }.sortedByDescending { it.value }
     }
 
+    /** Uang masuk/keluar per tempat uang. Pindah uang mengurangi asalnya dan menambah tujuannya. */
+    private fun flows(): Map<String?, List<Flow>> =
+        query("$TX_SELECT WHERE t.account IS NOT NULL OR t.to_account IS NOT NULL", mapper = ::toTx).flatMap { t ->
+            val (from, to) = Moves.sides(t)
+            val at = java.time.OffsetDateTime.parse(t.occurredAt).toInstant().toEpochMilli()
+            listOfNotNull(from?.let { it to Flow(t.occurredAt.take(10), at, -t.amount) }, to?.let { it to Flow(t.occurredAt.take(10), at, t.amount) })
+        }.groupBy({ it.first }, { it.second })
+
+    /** Tempat uang yang muncul di transaksi, yang paling sering dulu. */
+    fun usedAccounts(): List<String> =
+        query("SELECT a FROM (SELECT account AS a FROM transactions UNION ALL SELECT to_account FROM transactions) WHERE a IS NOT NULL GROUP BY a ORDER BY COUNT(*) DESC") { it.getString(0) }
+
+    fun accountTransactions(account: String, limit: Int): List<Tx> =
+        query("$TX_SELECT WHERE t.account = ? OR t.to_account = ? ORDER BY t.occurred_at DESC, t.id DESC LIMIT $limit", account, account, mapper = ::toTx)
+
     fun asset(id: Long): Asset? = assets().firstOrNull { it.id == id }
 
-    fun addAsset(kind: String, name: String, value: Long): Long {
+    fun addAsset(kind: String, name: String, value: Long, account: String?): Long {
         val id = writableDatabase.insertOrThrow("assets", null, ContentValues().apply {
-            put("kind", kind); put("name", name.trim()); put("created_at", now())
+            put("kind", kind); put("name", name.trim()); put("account", account); put("created_at", now())
         })
         addAssetValue(id, value)
         return id
     }
 
-    fun updateAsset(id: Long, kind: String, name: String) {
-        writableDatabase.execSQL("UPDATE assets SET kind = ?, name = ? WHERE id = ?", arrayOf(kind, name.trim(), id))
+    fun updateAsset(id: Long, kind: String, name: String, account: String?) {
+        writableDatabase.execSQL("UPDATE assets SET kind = ?, name = ?, account = ? WHERE id = ?", arrayOf(kind, name.trim(), account, id))
         changed()
     }
 
@@ -575,7 +686,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
 
     companion object {
         private const val TX_SELECT =
-            "SELECT t.id, t.amount, t.type, t.merchant, t.category_id, c.name, t.occurred_at, t.source, t.note, t.is_manual, t.transfer FROM transactions t LEFT JOIN categories c ON c.id = t.category_id"
+            "SELECT t.id, t.amount, t.type, t.merchant, t.category_id, c.name, t.occurred_at, t.source, t.note, t.is_manual, t.transfer, t.account, t.to_account, t.seen FROM transactions t LEFT JOIN categories c ON c.id = t.category_id"
 
         @Volatile private var instance: Db? = null
         fun get(ctx: Context): Db = instance ?: synchronized(this) { instance ?: Db(ctx.applicationContext).also { instance = it } }

@@ -8,6 +8,7 @@ Kotlin murni tanpa AndroidX, UI dibuat programmatic (pola sama dengan StudyLock)
 - `Parsers.kt`: regex per bank/e-wallet + daftar package yang dibaca (`WATCHED_PACKAGES`). **Bagian yang paling mungkin perlu di-tune** begitu ada notifikasi asli.
 - `NotifListener.kt`: NotificationListenerService, hanya memproses package keuangan.
 - `Db.kt`: database lokal (transaksi, kategori, aturan merchant, anggaran, alert, notifikasi gagal).
+- `Moves.kt`: tempat uang + aturan pindah uang (mengenali top-up, menyatukan kabar ganda), diuji di `LogicTest`.
 - `Categorizer.kt`, `Calc.kt`: logika murni (diuji di `LogicTest`).
 - `Sources.kt`: nama tampilan tiap sumber + tebakan merchant untuk notifikasi yang belum terbaca.
 - `Prefs.kt`: pengaturan (kunci sidik jari, sembunyikan nominal, pengingat, app yang tidak dibaca).
@@ -22,6 +23,8 @@ Kotlin murni tanpa AndroidX, UI dibuat programmatic (pola sama dengan StudyLock)
 - Kalender: pengeluaran per tanggal, oranye kalau lewat jatah harian.
 - Tambah: keypad dengan + dan −, saran merchant yang sering dipakai, pilih tanggal.
 - Aset: kekayaan bersih = aset + piutang − hutang, grafik 6 bulan. Nilai aset diisi sendiri (tanpa internet); yang tidak diperbarui >30 hari diberi tanda.
+- Uangku ada di mana: saldo tiap bank, e-wallet, dan tunai. Saldo awal diisi sekali, lalu ikut berubah tiap ada transaksi; bisa dicocokkan kapan saja.
+- Pindah uang: top-up, tarik tunai, dan transfer antar rekening sendiri tidak dihitung sebagai pengeluaran/pemasukan. Kabar dari app bank, email bank, dan app e-wallet disatukan jadi satu perpindahan; biaya top-up (dari email wondr) tetap jadi pengeluaran. Jenisnya bisa diubah di detail transaksi.
 - Hutang & piutang: jatuh tempo + pengingat H-1, catat cicilan, tandai lunas. Uang pinjaman bisa dicatat di Transaksi sebagai "Pinjaman", tapi tidak dihitung ke anggaran dan ringkasan.
 - Email: notifikasi Gmail/Outlook/Samsung Email yang tampak seperti struk (ada Rp, bukan promo) masuk ke "Perlu dicek". Tidak pernah dicatat otomatis, dan hanya subjek + cuplikan yang terbaca.
 - Status pembacaan (Lainnya): kapan notifikasi keuangan terakhir terbaca. Kalau layanan dimatikan penghemat baterai, app mencoba menyambung ulang dan menampilkan peringatan di Beranda.
@@ -38,5 +41,5 @@ Setelah install: buka app dan aktifkan akses notifikasi dari tombol di app. Kala
 ## Menambah format notifikasi baru
 1. Notifikasi yang mengandung "Rp" tapi tidak terbaca masuk ke layar "Perlu dicek" di app.
 2. Salin teksnya (samarkan nama/nomor rekening) ke `LogicTest`/`Fixtures.kt` sebagai kasus baru.
-3. Tambahkan `Rule` di parser yang sesuai di `Parsers.kt` (named group `amount` wajib, plus `merchant`, `date`, `time`).
+3. Tambahkan `Rule` di parser yang sesuai di `Parsers.kt` (named group `amount` wajib, plus `merchant`, `date`, `time`). Untuk top-up: `move = true`, dan group `other` untuk asal/tujuannya.
 4. `./gradlew test assembleDebug`, lalu install ulang (data di HP tetap ada).

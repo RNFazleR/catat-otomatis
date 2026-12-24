@@ -46,11 +46,13 @@ class NotifListener : NotificationListenerService() {
                 val result = Db.get(this).processNotification(sbn.packageName, text, whenMs, parsed)
                 NotifLog.add(this, sbn.packageName, when {
                     result == null -> if (Sources.isPromo(text)) "dilewati: promo" else "dilewati: tanpa nominal"
+                    result.merged -> "digabung ke transaksi ${result.tx?.id}"
                     result.duplicate -> "dilewati: duplikat"
                     result.tx != null -> "tercatat ${result.tx.amount}"
                     else -> "perlu dicek"
                 }, text)
                 result ?: continue
+                if (result.merged) result.tx?.let { Notifier.recorded(this, it) } // perbarui notifikasi "Tercatat" yang tadi
                 if (!result.duplicate) {
                     if (result.tx != null) {
                         Log.i(TAG, "Tercatat ${result.tx.type} ${result.tx.amount} dari ${sbn.packageName}")

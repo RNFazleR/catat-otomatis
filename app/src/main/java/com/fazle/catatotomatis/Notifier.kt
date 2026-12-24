@@ -39,19 +39,24 @@ object Notifier {
             .setContentIntent(pi)
             .setVisibility(Notification.VISIBILITY_PRIVATE) // layar kunci tidak menampilkan isinya
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify(id, n)
     }
 
-    /** "Tercatat −Rp20.800 · Indomaret". Tap: buka detail transaksinya. */
+    /** "Tercatat −Rp12.500 · Indomaret". Tap: buka detail transaksinya. */
     fun recorded(ctx: Context, tx: Tx) {
         val prefs = Prefs(ctx)
         if (!prefs.txNotif || !canPost(ctx)) return
         val sign = if (tx.type == "in") "+" else "−"
         val amount = if (prefs.hideAmounts) "Rp•••••" else Calc.rupiah(tx.amount)
+        val pi = open(ctx, 100_000 + tx.id.toInt(), MainActivity.EXTRA_TX to tx.id.toString())
+        if (tx.isMove) {
+            post(ctx, tx.id.toInt(), "Pindah uang $amount", "${Moves.title(tx)}. Tidak dihitung sebagai pengeluaran.", pi)
+            return
+        }
         val where = tx.merchant ?: Sources.label(tx.source)
-        post(ctx, tx.id.toInt(), "Tercatat $sign$amount", "$where · dari ${Sources.label(tx.source)}. Tap untuk ubah kategori.",
-            open(ctx, 100_000 + tx.id.toInt(), MainActivity.EXTRA_TX to tx.id.toString()))
+        post(ctx, tx.id.toInt(), "Tercatat $sign$amount", "$where · dari ${Sources.label(tx.source)}. Tap untuk ubah kategori.", pi)
     }
 
     /** Notifikasi keuangan terbaca tapi formatnya belum dikenal. Tap: buka "Perlu dicek". */
