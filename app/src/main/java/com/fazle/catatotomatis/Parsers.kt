@@ -174,6 +174,8 @@ object Parsers {
         SourceParser(
             "bni", setOf("id.bni.wondr", "src.com.bni"),
             listOf(
+                Rule(r("""Pembayaran $A pakai QRIS udah diterima (?:QRIS )?(?<merchant>.+?)\.?$"""), "out"),
+                Rule(r("""baru aja terima $A"""), "in"),
                 Rule(r("""Debit $A di (?<merchant>.+?) (?<date>\d{2}-\d{2}-\d{4}) (?<time>\d{2}:\d{2})"""), "out"),
                 Rule(r("""Kredit $A dari (?<merchant>.+?) (?<date>\d{2}-\d{2}-\d{4}) (?<time>\d{2}:\d{2})"""), "in"),
                 Rule(r("""Top-?up sebesar $A ke (?<merchant>.+?) udah berhasil"""), "out", move = true),
@@ -182,13 +184,16 @@ object Parsers {
         SourceParser(
             "gopay", setOf("com.gojek.app", "com.gojek.gopay"),
             listOf(
+                Rule(r("""(?:barusan|baru aja) bayar $A ke (?<merchant>.+?)(?: - QRIS| pake GoPay)?\.?$"""), "out"),
+                Rule(r("""berhasil bayar sebesar $A buat (?<merchant>.+?)\.?$"""), "out"),
                 Rule(r("""Pembayaran $A ke (?<merchant>.+?) berhasil"""), "out"),
                 Rule(r("""Kamu bayar $A untuk (?<merchant>.+?)\.?$"""), "out"),
                 Rule(r("""Kamu terima $A dari (?<merchant>.+?)(?: via GoPay)?\.?$"""), "in"),
                 Rule(r("""Top ?Up GoPay $A berhasil"""), "in", "Top Up GoPay", move = true),
                 Rule(r("""Top ?up $A via (?<other>.+?) udah masuk"""), "in", "Top Up GoPay", move = true),
                 Rule(r("""berhasil membayar $A di (?<merchant>.+?)(?: - gopay)?!?$"""), "out"),
-                Rule(r("""menerima (?<merchant>Tabungan .+?) sebanyak $A"""), "in", move = true), // dari kantong tabungan sendiri
+                // "GoPay Tabungan by Jago" = nama saldo GoPay sendiri, bukan kiriman dari Bank Jago. Muncul bersama "Top up ... via BNI".
+                Rule(r("""menerima (?:GoPay )?Tabungan .+? sebanyak $A"""), "in", "Top Up GoPay", move = true),
                 Rule(r("""menerima (?<merchant>.+?) sebanyak $A"""), "in"),
             ),
         ),
@@ -211,6 +216,9 @@ object Parsers {
         SourceParser(
             "shopeepay", setOf("com.shopeepay.id", "com.shopee.id"),
             listOf(
+                Rule(r("""Pengisian saldo sebesar $A telah ditambahkan"""), "in", "Top Up ShopeePay", move = true),
+                Rule(r("""(?<other>tarik tunai) sebesar $A berhasil"""), "out", "Tarik tunai", move = true),
+                Rule(r("""Pembayaran sebesar $A dengan ShopeePay telah berhasil"""), "out"),
                 Rule(r("""Pembayaran sebesar $A untuk pesanan di (?<merchant>.+?) berhasil"""), "out"),
                 Rule(r("""Pengembalian dana $A dari (?<merchant>.+?) telah masuk"""), "in"),
             ),

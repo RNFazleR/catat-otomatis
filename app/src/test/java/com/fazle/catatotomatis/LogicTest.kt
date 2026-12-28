@@ -178,7 +178,7 @@ class LogicTest {
             assertEquals(20000L, it.amount); assertEquals("in", it.type)
         }
         p("com.gojek.gopay", "GoPay. Anda telah menerima Tabungan Contoh sebanyak Rp15.000.")!!.let {
-            assertEquals("in", it.type); assertEquals("Tabungan Contoh", it.merchant)
+            assertEquals("in", it.type); assertEquals("Top Up GoPay", it.merchant)
         }
         p("id.bni.wondr", "Top-up kamu berhasil!. Top-up sebesar Rp20.000 ke BUDI CONTOH udah berhasil.")!!.let {
             assertEquals(20000L, it.amount); assertEquals("out", it.type)
@@ -238,7 +238,7 @@ class LogicTest {
     fun topUpDikenaliSebagaiPindahUang() {
         fun p(pkg: String, t: String) = Parsers.parse(pkg, t, 1796551200000L, wib)!!
         p("com.gojek.gopay", "Top up berhasil. Top up Rp20.000 via BNI udah masuk.").let { assertTrue(it.move); assertEquals("bni" to "gopay", it.sides) }
-        p("com.gojek.gopay", "GoPay. Anda telah menerima Tabungan by Jago sebanyak Rp15.000.").let { assertTrue(it.move); assertEquals("jago" to "gopay", it.sides) }
+        p("com.gojek.gopay", "GoPay. Anda telah menerima Tabungan by Jago sebanyak Rp15.000.").let { assertTrue(it.move); assertEquals(null to "gopay", it.sides) }
         p("com.gojek.gopay", "GoPay. Anda telah menerima BUDI CONTOH sebanyak Rp15.000.").let { assertFalse(it.move) }
         p("id.bni.wondr", "Top-up kamu berhasil!. Top-up sebesar Rp20.000 ke BUDI CONTOH udah berhasil.").let { assertTrue(it.move); assertEquals("bni" to null, it.sides) }
         p("com.bca", "m-BCA: Pembayaran GOPAY TOPUP Rp50.000 BERHASIL pada 08/12/2026 10:00").let { assertTrue(it.move); assertEquals("bca" to "gopay", it.sides) }
@@ -283,6 +283,40 @@ class LogicTest {
         assertFalse(Moves.same(belanja, news("gopay", "in", 11, amount = 5000)))
         // transfer antar rekening sendiri: keluar & masuk hampir bersamaan
         assertEquals("bni" to "gopay", Moves.sides(Moves.merge(belanja, news("gopay", "in", 11).also { assertTrue(Moves.same(belanja, it)) })))
+    }
+
+    @Test
+    fun formatBaruGopayBniShopeepay() {
+        fun p(pkg: String, t: String) = Parsers.parse(pkg, t, 1796551200000L, wib)!!
+        fun cek(x: Parsed, amount: Long, type: String, merchant: String?) { assertEquals(amount, x.amount); assertEquals(type, x.type); assertEquals(merchant, x.merchant); assertFalse(x.move) }
+        val g = "com.gojek.gopay"; val b = "id.bni.wondr"; val s = "com.shopeepay.id"
+        cek(p(g, "Pembayaran berhasil!. Mantaap, kamu barusan bayar Rp11.000 ke TOKO CONTOH - AB12 - QRIS."), 11000, "out", "TOKO CONTOH - AB12")
+        cek(p(g, "Pembayaran berhasil!. Mantaap, kamu barusan bayar Rp11.000 ke Toko Contoh, Aksesoris."), 11000, "out", "Toko Contoh, Aksesoris")
+        cek(p(g, "Pembayaran berhasil. Kamu baru aja bayar Rp11.000 ke PulsaContoh pake GoPay."), 11000, "out", "PulsaContoh")
+        cek(p(g, "Uang terkirim! 🤝. Kamu berhasil bayar sebesar Rp110.000 buat Cicilan Contoh"), 110000, "out", "Cicilan Contoh")
+        cek(p(b, "Transaksi berhasil . Pembayaran Rp.11.000 pakai QRIS udah diterima QRIS TOKO CONTOH."), 11000, "out", "TOKO CONTOH")
+        cek(p(b, "Transaksi diterima!. Kamu baru aja terima Rp1.100.000. Klik untuk cek detailnya."), 1100000, "in", null)
+        cek(p(s, "Pembayaran sebesar Rp11.000 berhasil. Pembayaran sebesar Rp11.000 dengan ShopeePay telah berhasil."), 11000, "out", null)
+        p(s, "Isi Saldo Berhasil. Pengisian saldo sebesar Rp11.000 telah ditambahkan ke ShopeePay-mu. Saldo saat ini sebesar Rp22.000.").let {
+            assertEquals(11000L, it.amount); assertTrue(it.move); assertEquals(null to "shopeepay", it.sides)
+        }
+        p(s, "Tarik Tunai di Toko Contoh Berhasil. Permintaan tarik tunai sebesar Rp110.000 berhasil dan dana telah diberikan kepadamu.").let {
+            assertEquals(110000L, it.amount); assertTrue(it.move); assertEquals("shopeepay" to "tunai", it.sides)
+        }
+    }
+
+    @Test
+    fun gopayMengabariSatuTopUpDuaKali() {
+        fun p(t: String, sec: Int = 0) = Parsers.parse("com.gojek.gopay", t, 1796551200000L + sec * 1000L, wib)!!
+        val via = p("Top up berhasil. Top up Rp20.000 via BNI udah masuk.")
+        val saldo = p("GoPay. Anda telah menerima Tabungan by Jago sebanyak Rp20.000.", 2)
+        for ((a, b) in listOf(via to saldo, saldo to via)) {
+            val t = tx(a).copy(account = a.other, toAccount = "gopay")
+            assertTrue(Moves.same(t, b)); assertEquals("bni" to "gopay", Moves.sides(Moves.merge(t, b)))
+        }
+        val t = tx(via)
+        assertFalse(Moves.same(t, p("Top up berhasil. Top up Rp20.000 via BNI udah masuk.", 30))) // top-up kedua yang asli
+        assertFalse(Moves.same(t, p("GoPay. Anda telah menerima Tabungan by Jago sebanyak Rp20.000.", 90)))
     }
 
     @Test

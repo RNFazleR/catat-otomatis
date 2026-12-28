@@ -225,8 +225,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         if (parsed == null) {
             if (!Parsers.looksLikeMoney(text) || Sources.isPromo(text)) return null // bukan transaksi (promo/iklan)
             val already = query(
-                "SELECT 1 FROM raw_notifications WHERE source_app = ? AND text = ? AND ABS(received_at - ?) < ?",
-                pkg, text, receivedMs.toString(), DEDUP_WINDOW_MS.toString(),
+                "SELECT 1 FROM raw_notifications WHERE source_app = ? AND text = ? AND ABS(received_at - ?) < $DEDUP_WINDOW_MS",
+                pkg, text, receivedMs.toString(),
             ) { 1 }.isNotEmpty()
             if (!already) {
                 db.insert("raw_notifications", null, ContentValues().apply {
@@ -237,6 +237,12 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
             return ProcessResult(null, already, emptyList())
         }
 
+        // Sudah pernah diproses, termasuk yang digabung ke transaksi lain (mis. dibaca ulang saat layanan tersambung lagi).
+        val known = query(
+            "SELECT transaction_id FROM raw_notifications WHERE source_app = ? AND text = ? AND parse_status = 'ok' AND ABS(received_at - ?) < $DEDUP_WINDOW_MS",
+            pkg, text, receivedMs.toString(),
+        ) { it.getLong(0) }.firstOrNull()
+        if (known != null) return ProcessResult(transaction(known), true, emptyList())
         // Teks sama dalam 2 menit = notifikasi yang diperbarui/dikirim ulang. Lebih dari itu = transaksi baru.
         val bucket = receivedMs / DEDUP_WINDOW_MS
         val hash = rawHash(pkg, "$text|$bucket")
@@ -245,8 +251,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         // Notifikasi yang sama pernah gagal dibaca: kalau sudah ditangani di "Perlu dicek" (dicatat/diabaikan), jangan dicatat lagi;
         // kalau masih menunggu, catat sekarang dan keluarkan dari antrean.
         val prior = query(
-            "SELECT id, parse_status FROM raw_notifications WHERE source_app = ? AND text = ? AND parse_status != 'ok' AND ABS(received_at - ?) < ?",
-            pkg, text, receivedMs.toString(), HANDLED_WINDOW_MS.toString(),
+            "SELECT id, parse_status FROM raw_notifications WHERE source_app = ? AND text = ? AND parse_status != 'ok' AND ABS(received_at - ?) < $HANDLED_WINDOW_MS",
+            pkg, text, receivedMs.toString(),
         ) { it.getLong(0) to it.getString(1) }
         if (prior.any { it.second != "failed" }) return ProcessResult(null, true, emptyList())
         // Satu transaksi bisa dikabarkan beberapa kali: app bank, email struknya, dan (untuk top-up) app e-wallet-nya.
@@ -258,6 +264,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
             val full = Moves.merge(twin, parsed)
             saveMove(db, full)
             prior.forEach { db.delete("raw_notifications", "id = ?", arrayOf(it.first.toString())) }
+            saveRaw(db, pkg, text, receivedMs, twin.id)
             val alerts = if (full.isMove) addFee(full, parsed) else emptyList()
             changed()
             return ProcessResult(full, true, alerts, merged = full.copy(seen = twin.seen) != twin)
@@ -276,13 +283,17 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "catat.db", n
         val tx = query("$TX_SELECT WHERE t.raw_hash = ?", hash, mapper = ::toTx).first()
         if (!duplicate) {
             prior.forEach { db.delete("raw_notifications", "id = ?", arrayOf(it.first.toString())) }
-            db.insert("raw_notifications", null, ContentValues().apply {
-                put("source_app", pkg); put("text", text); put("received_at", receivedMs); put("parse_status", "ok"); put("transaction_id", tx.id)
-            })
+            saveRaw(db, pkg, text, receivedMs, tx.id)
         }
         val alerts = if (duplicate) emptyList() else if (tx.isMove) addFee(tx, parsed) else evaluateAlerts(tx)
         if (!duplicate) changed()
         return ProcessResult(tx, duplicate, alerts)
+    }
+
+    private fun saveRaw(db: SQLiteDatabase, pkg: String, text: String, receivedMs: Long, txId: Long) {
+        db.insert("raw_notifications", null, ContentValues().apply {
+            put("source_app", pkg); put("text", text); put("received_at", receivedMs); put("parse_status", "ok"); put("transaction_id", txId)
+        })
     }
 
     /** Biaya top-up tetap pengeluaran: dicatat terpisah, sekali per perpindahan. */

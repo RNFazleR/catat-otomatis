@@ -61,8 +61,10 @@ object Moves {
 
     /** Apakah kabar baru `p` membicarakan transaksi `t` yang sudah tercatat? */
     fun same(t: Tx, p: Parsed): Boolean {
-        if (t.isManual || t.isLoan || t.amount != p.amount || p.parser in t.seen) return false
+        if (t.isManual || t.isLoan || t.amount != p.amount) return false
         val apart = minutesApart(t.occurredAt, p.occurredAt)
+        // App yang sama biasanya berarti transaksi lain, kecuali e-wallet mengabari satu top-up dua kali (salah satunya tanpa asal uang).
+        if (p.parser in t.seen) return t.isMove && p.move && p.type == "in" && t.toAccount == p.self && (t.account == null || p.other == null) && apart < 1
         val emailAndApp = ("email" in t.seen) != (p.parser == "email")
         val (from, to) = sides(t)
         if (from == null && to == null) return !t.isMove && t.type == p.type && emailAndApp && apart < 15
